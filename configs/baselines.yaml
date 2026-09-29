@@ -1,8 +1,8 @@
 # Baseline backtest configuration
 data:
   source: ace_l2_hourly            # ace_l2_hourly | ace_rtsw
-  l2_hourly_file: ace_l2/ACE_AllYears_HourlyCadence.h5
-  rtsw_dir: ace_rtsw
+  l2_hourly_file: ace_l2_caltech_asc/processed/ACE_AllYears_HourlyCadence.h5
+  rtsw_dir: ace_rtsw_noaa
 backtest:
   horizon_h: 72
   issue_every_h: 6                 # Benchlab cadence

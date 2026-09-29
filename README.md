@@ -1,4 +1,4 @@
-# fdl-solarwind
+# FDL — Solar Wind Prediction 2026
 
 Solar-wind speed forecasting (72 h, hourly) for the **FDL Benchlab Solar Wind Prediction AI Tournament 2026**.
 Entrenamiento y experimentos corren en **Engaging (MIT ORCD)**; la submission final es un contenedor CPU que Benchlab ejecuta cada 6 h.
@@ -17,16 +17,19 @@ slurm/              plantillas sbatch para Engaging
 notebooks/          01_baselines.ipynb, ...
 submission/         paquete Benchlab (a partir del starter kit)
 tests/              pytest
-data/, results/     fuera de git; apuntan a $SWP_DATA / $SWP_RESULTS
+data/               fuera de git, agrupada por origen (ver data/README.md); $SWP_DATA
+results/            fuera de git; $SWP_RESULTS
+docs/               documentación de la competencia (PDFs fuera de git)
 ```
 
 ## Setup en Engaging
 
 ```bash
-git clone git@github.com:<user>/fdl-solarwind.git && cd fdl-solarwind
+git clone https://github.com/AlvaUtec/FDL.git && cd FDL
 module load miniforge
 conda env create -f environment.yml      # crea el env "swp" e instala el paquete en modo editable
 conda activate swp
+# alternativa sin conda: python -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt && pip install -e .
 python -m ipykernel install --user --name swp     # para usarlo en OnDemand Jupyter
 
 # en ~/.bashrc
@@ -34,7 +37,7 @@ export SWP_DATA=$HOME/orcd/pool/fdl/data
 export SWP_RESULTS=$HOME/orcd/pool/fdl/results
 ```
 
-Copiar los H5 del ACE L2 a `$SWP_DATA/ace_l2/` (ver `data/README.md`), por ejemplo con `scp`/`rsync` o Globus.
+Copiar `data/ace_l2_caltech_asc/` a `$SWP_DATA/ace_l2_caltech_asc/` (ver `data/README.md`), por ejemplo con `scp`/`rsync` o Globus.
 
 ## Datos
 

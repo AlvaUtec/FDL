@@ -28,7 +28,7 @@ def main():
     ap.add_argument("--start", default="2000-08")
     ap.add_argument("--end", default=f"{now:%Y-%m}")
     ap.add_argument("--products", nargs="+", default=["swepam", "mag"])
-    ap.add_argument("--out", type=Path, default=DATA / "ace_rtsw")
+    ap.add_argument("--out", type=Path, default=DATA / "ace_rtsw_noaa")
     ap.add_argument("--overwrite", action="store_true")
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)

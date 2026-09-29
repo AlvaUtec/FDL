@@ -11,6 +11,10 @@ dependencies:
   - jupyterlab
   - ipykernel
   - pytest
+  - scikit-learn
+  - joblib
   - pip
   - pip:
+      - xgboost>=2.1
+      - torch>=2.3
       - -e .

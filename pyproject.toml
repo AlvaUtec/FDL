@@ -12,6 +12,7 @@ dependencies = ["numpy", "pandas", "h5py", "pyyaml", "matplotlib"]
 
 [project.optional-dependencies]
 dev = ["pytest", "jupyterlab", "ipykernel"]
+ml = ["scikit-learn", "joblib", "xgboost>=2.1", "torch>=2.3"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

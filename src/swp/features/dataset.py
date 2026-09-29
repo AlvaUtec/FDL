@@ -1,0 +1,156 @@
+"""Supervised dataset for the trained models (one sample per issue time t0).
+
+Every feature only uses rows labelled <= t0 - availability_lag_h, exactly like the
+Backtest and like live Benchlab execution. Targets are the raw observations at t0+1 … t0+H
+(NaN when missing; losses and metrics mask them).
+
+Saved as plain .npy files in a directory (fast, memory-mappable):
+    X_tab (N, F) float32   tabular features (NaN allowed)
+    Y (N, H) float32       observed speed at t0+k
+    base (N,) float32      persistence reference used for residual targets
+    t0 (N,) int64 ns, pos (N,) int64, split (N,) int8 (0 train, 1 val, 2 test, -1 purged)
+    channels (T, C) float32  hourly inputs for the CNN (V, logN, logT, Bt, Bz), NaN = missing
+    meta.json              feature names, channel names, frame start, config
+"""
+import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from ..data.frame import CHANNELS
+
+ROT = 655                   # ~27.27 d synodic rotation in hours
+SPLIT_CODES = {"train": 0, "val": 1, "test": 2}
+
+
+def causal_ffill(x, limit=None):
+    """Forward fill along time using only the past; `limit` = max hours carried."""
+    idx = np.where(np.isfinite(x), np.arange(len(x)), -1)
+    last = np.maximum.accumulate(idx)
+    out = np.where(last >= 0, x[np.maximum(last, 0)], np.nan)
+    if limit is not None:
+        out[(np.arange(len(x)) - last) > limit] = np.nan
+    return out.astype(np.float32), last
+
+
+class _Win:
+    """O(1) window means/stds over [i-w+1, i] ignoring NaN, via cumulative sums."""
+
+    def __init__(self, x):
+        f = np.isfinite(x)
+        z = np.where(f, x, 0.0).astype(np.float64)
+        self.cs = np.concatenate([[0.0], np.cumsum(z)])
+        self.c2 = np.concatenate([[0.0], np.cumsum(z * z)])
+        self.cn = np.concatenate([[0], np.cumsum(f)])
+
+    def _sums(self, end, w):
+        end = np.asarray(end)
+        lo = np.clip(end - w + 1, 0, None)
+        hi = np.clip(end + 1, 0, None)
+        return self.cs[hi] - self.cs[lo], self.c2[hi] - self.c2[lo], self.cn[hi] - self.cn[lo]
+
+    def mean(self, end, w):
+        s, _, n = self._sums(end, w)
+        return np.where(n > 0, s / np.maximum(n, 1), np.nan).astype(np.float32)
+
+    def std(self, end, w):
+        s, s2, n = self._sums(end, w)
+        m = s / np.maximum(n, 1)
+        v = np.maximum(s2 / np.maximum(n, 1) - m * m, 0)
+        return np.where(n > 1, np.sqrt(v), np.nan).astype(np.float32)
+
+    def frac_missing(self, end, w):
+        _, _, n = self._sums(end, w)
+        return (1 - n / w).astype(np.float32)
+
+
+def channel_matrix(frame):
+    """(T, C) float32 with log-transformed density and temperature."""
+    m = np.stack([frame["V"].to_numpy(np.float64),
+                  np.log10(np.clip(frame["N"].to_numpy(np.float64), 0.01, None)),
+                  np.log10(np.clip(frame["T"].to_numpy(np.float64), 1e3, None)),
+                  frame["Bt"].to_numpy(np.float64),
+                  frame["Bz"].to_numpy(np.float64)], axis=1)
+    return m.astype(np.float32)
+
+
+def assign_splits(t0, splits_cfg, horizon_h):
+    split = np.full(len(t0), -1, np.int8)
+    t0 = pd.DatetimeIndex(t0)
+    for name, (a, b) in splits_cfg.items():
+        lo = pd.Timestamp(a, tz="UTC")
+        hi = pd.Timestamp(b, tz="UTC") + pd.Timedelta(hours=23) if b else t0.max()
+        purge = pd.Timedelta(hours=horizon_h) if b else pd.Timedelta(0)
+        split[(t0 >= lo) & (t0 <= hi - purge)] = SPLIT_CODES[name]
+    return split
+
+
+def build(frame, cfg):
+    dcfg = cfg["dataset"]
+    H, lag, every = dcfg["horizon_h"], dcfg["availability_lag_h"], dcfg["issue_every_h"]
+    ch = channel_matrix(frame)
+    T = len(frame)
+    v = ch[:, 0]
+    vf, vlast = causal_ffill(v, limit=72)
+    filled = {c: causal_ffill(ch[:, j], limit=24)[0] for j, c in enumerate(CHANNELS)}
+    W = {c: _Win(ch[:, j]) for j, c in enumerate(CHANNELS)}
+
+    first = 2 * ROT + 24 + lag
+    pos = np.arange(first, T - H, every)
+    a = pos - lag                                    # last usable row
+    cols, names = [], []
+
+    def add(x, name):
+        cols.append(np.asarray(x, np.float32)); names.append(name)
+
+    for h in range(48):                              # hourly speed, last 48 h
+        add(vf[a - h], f"V_lag{h}")
+    for i in range(28):                              # 6 h means, last 7 d
+        add(W["V"].mean(a - 6 * i, 6), f"V_6h_mean_{i}")
+    for c in ["N", "T", "Bt", "Bz"]:                 # other plasma/field channels
+        add(filled[c][a], f"{c}_last")
+        for i in range(8):
+            add(W[c].mean(a - 6 * i, 6), f"{c}_6h_mean_{i}")
+    add(W["Bz"].mean(a, 24), "Bz_24h_mean")
+    for k in range(-24, 97):                         # speed one rotation before each target hour
+        add(vf[pos + k - ROT], f"V_rot1_{k:+d}")
+    for k in range(-24, 97, 6):                      # two rotations before (6 h means)
+        add(W["V"].mean(pos + k - 2 * ROT + 3, 6), f"V_rot2_{k:+d}")
+    for c in ["N", "Bt"]:
+        for k in range(0, 73, 6):
+            add(W[c].mean(pos + k - ROT + 3, 6), f"{c}_rot1_{k:+d}")
+    add(W["V"].mean(a, 24), "V_mean_24h"); add(W["V"].std(a, 24), "V_std_24h")
+    add(W["V"].mean(a, ROT), "V_mean_27d"); add(W["V"].std(a, ROT), "V_std_27d")
+    add(W["V"].mean(a, 81 * 24), "V_mean_81d"); add(W["V"].mean(a, 365 * 24), "V_mean_365d")
+    add(W["V"].frac_missing(a, 24), "V_missing_frac_24h")
+    add(np.clip(a - vlast[a], 0, 999).astype(np.float32), "V_age_h")
+    doy = frame.index[pos].dayofyear.to_numpy()
+    add(np.sin(2 * np.pi * doy / 365.25), "doy_sin"); add(np.cos(2 * np.pi * doy / 365.25), "doy_cos")
+
+    X = np.stack(cols, axis=1)
+    Y = v[pos[:, None] + np.arange(1, H + 1)[None, :]]
+    base = vf[a].copy()
+    fallback = X[:, names.index("V_mean_27d")]
+    base = np.where(np.isfinite(base), base, fallback)
+    base = np.where(np.isfinite(base), base, 430.0).astype(np.float32)
+    t0 = frame.index[pos]
+    split = assign_splits(t0, cfg["splits"], H)
+    meta = {"feature_names": names, "channels": CHANNELS, "frame_start": str(frame.index[0]),
+            "n_hours": T, "horizon_h": H, "availability_lag_h": lag,
+            "split_codes": SPLIT_CODES, "config": cfg}
+    return {"X_tab": X, "Y": Y.astype(np.float32), "base": base, "pos": pos.astype(np.int64),
+            "t0": t0.asi8.astype(np.int64), "split": split, "channels": ch}, meta
+
+
+def save(ds, meta, out_dir):
+    out = Path(out_dir); out.mkdir(parents=True, exist_ok=True)
+    for k, arr in ds.items():
+        np.save(out / f"{k}.npy", arr)
+    json.dump(meta, open(out / "meta.json", "w"), indent=1, default=str)
+
+
+def load(out_dir, mmap=True):
+    out = Path(out_dir)
+    ds = {p.stem: np.load(p, mmap_mode="r" if mmap else None) for p in out.glob("*.npy")}
+    return ds, json.load(open(out / "meta.json"))

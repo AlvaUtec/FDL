@@ -24,5 +24,6 @@ def load_frame(data_cfg, source=None):
     else:
         raise ValueError(source)
     out = out.asfreq("1h").astype("float32")
+    out.index = out.index.as_unit("ns")
     out.index.name = "time"
     return out

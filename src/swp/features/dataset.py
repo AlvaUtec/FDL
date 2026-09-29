@@ -134,7 +134,7 @@ def build(frame, cfg):
     fallback = X[:, names.index("V_mean_27d")]
     base = np.where(np.isfinite(base), base, fallback)
     base = np.where(np.isfinite(base), base, 430.0).astype(np.float32)
-    t0 = frame.index[pos]
+    t0 = frame.index[pos].as_unit("ns")          # pandas 3 may use us/s resolution; store ns
     split = assign_splits(t0, cfg["splits"], H)
     meta = {"feature_names": names, "channels": CHANNELS, "frame_start": str(frame.index[0]),
             "n_hours": T, "horizon_h": H, "availability_lag_h": lag,

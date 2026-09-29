@@ -10,7 +10,7 @@ backtest:
   availability_lag_h: 1            # hourly value labelled t (start of hour) is complete at t+1h
   max_age_h: 72                    # naive fails if no valid obs within 72 h (same as starter kit)
   start: "1998-04-01"
-  end: "2024-07-01"
+  end: null                        # hasta el final de cada serie (L2 termina 2024-07; NOAA llega a hoy)
 split:
   fit_end: "2016-12-31"            # blend weights fitted up to here
   eval_start: "2017-01-01"         # reported "test" window

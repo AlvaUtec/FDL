@@ -55,12 +55,14 @@ def main():
     bt.scores().to_csv(out / "scores_all.csv")
     bt.scores(start=ev).to_csv(out / "scores_eval.csv")
     for name, f in {"rmse": rmse, "mae": mae, "timse": timse}.items():
-        bt.by_horizon(f).to_csv(out / f"by_horizon_{name}.csv")
-    bt.by_year().to_csv(out / "by_year_rmse.csv")
+        bt.by_horizon(f).to_csv(out / f"by_horizon_{name}.csv")              # all issue times
+        bt.by_horizon(f, start=ev).to_csv(out / f"by_horizon_{name}_eval.csv")  # eval window only
+        bt.by_year(f).to_csv(out / f"by_year_{name}.csv")
     if a.save_forecasts:
         for m in bt.preds:
             bt.to_frame(m).to_parquet(out / f"forecasts_{m}.parquet")
-    json.dump({"source": source, "n_issues": len(bt.t0), "config": cfg}, open(out / "meta.json", "w"),
+    json.dump({"source": source, "n_issues": len(bt.t0), "first_t0": bt.t0[0], "last_t0": bt.t0[-1],
+               "eval_start": ev, "config": cfg}, open(out / "meta.json", "w"),
               indent=2, default=str)
     print(bt.scores(start=ev).round(2).to_string())
     print("saved ->", out)

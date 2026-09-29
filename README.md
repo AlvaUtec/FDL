@@ -14,7 +14,7 @@ src/swp/
   features/, utils/
 scripts/            download_ace_rtsw.py, run_baselines.py
 slurm/              plantillas sbatch para Engaging
-notebooks/          01_baselines.ipynb, ...
+notebooks/          01_baselines.ipynb, 02_baseline_results.ipynb (notebooks in English)
 submission/         paquete Benchlab (a partir del starter kit)
 tests/              pytest
 data/               fuera de git, agrupada por origen (ver data/README.md); $SWP_DATA
@@ -55,7 +55,15 @@ python scripts/run_baselines.py --source ace_l2_hourly --save-forecasts   # ~10 
 sbatch slurm/run_baselines.sbatch                                         # lo mismo como job
 ```
 
-o abrir `notebooks/01_baselines.ipynb`. Resultado en ACE L2, emisiones 2017-01 → 2024-07 (blend ajustado con ≤ 2016):
+Notebooks (en OnDemand Jupyter, kernel `swp`):
+
+| Notebook | Para qué |
+|---|---|
+| `notebooks/01_baselines.ipynb` | Corre el backtest dentro del notebook para una fuente (`SWP_SOURCE`) — exploración interactiva |
+| `notebooks/02_baseline_results.ipynb` | Visualiza las salidas de los jobs de Slurm (`$SWP_RESULTS/baselines/*/`) y compara L2 vs NOAA real-time: métricas, error por lead, por año, por velocidad observada y un caso de estudio |
+
+Salidas de `run_baselines.py` por fuente: `scores_{all,eval}.csv`, `by_horizon_{rmse,mae,timse}[_eval].csv`,
+`by_year_{rmse,mae,timse}.csv`, `forecasts_<model>.parquet` (con `--save-forecasts`) y `meta.json`. Resultado en ACE L2, emisiones 2017-01 → 2024-07 (blend ajustado con ≤ 2016):
 
 | Modelo | TIMSE* | RMSE (km/s) | MAE (km/s) |
 |---|---|---|---|

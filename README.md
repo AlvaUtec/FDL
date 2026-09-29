@@ -1,0 +1,70 @@
+# fdl-solarwind
+
+Solar-wind speed forecasting (72 h, hourly) for the **FDL Benchlab Solar Wind Prediction AI Tournament 2026**.
+Entrenamiento y experimentos corren en **Engaging (MIT ORCD)**; la submission final es un contenedor CPU que Benchlab ejecuta cada 6 h.
+
+## Estructura
+
+```
+configs/            yaml por experimento
+src/swp/
+  data/             loaders: ACE L2 (h5), ACE real-time NOAA (monthly txt)
+  eval/             métricas (RMSE, MAE, TIMSE-hipótesis) + Backtest cada 6 h con corte en t0
+  models/           baselines (naive, recurrence27, trailing27_mean, blend) y, luego, modelos ML
+  features/, utils/
+scripts/            download_ace_rtsw.py, run_baselines.py
+slurm/              plantillas sbatch para Engaging
+notebooks/          01_baselines.ipynb, ...
+submission/         paquete Benchlab (a partir del starter kit)
+tests/              pytest
+data/, results/     fuera de git; apuntan a $SWP_DATA / $SWP_RESULTS
+```
+
+## Setup en Engaging
+
+```bash
+git clone git@github.com:<user>/fdl-solarwind.git && cd fdl-solarwind
+module load miniforge
+conda env create -f environment.yml      # crea el env "swp" e instala el paquete en modo editable
+conda activate swp
+python -m ipykernel install --user --name swp     # para usarlo en OnDemand Jupyter
+
+# en ~/.bashrc
+export SWP_DATA=$HOME/orcd/pool/fdl/data
+export SWP_RESULTS=$HOME/orcd/pool/fdl/results
+```
+
+Copiar los H5 del ACE L2 a `$SWP_DATA/ace_l2/` (ver `data/README.md`), por ejemplo con `scp`/`rsync` o Globus.
+
+## Datos
+
+| Fuente | Uso | Cómo |
+|---|---|---|
+| ACE L2 MAG/SWEPAM 64 s → horario (1998-02 → 2024-07) | entrenamiento histórico | H5 ya construidos |
+| ACE real-time NOAA `swepam_1h` + `mag_1h` (2000-08 → hoy) | mismo producto que el target en vivo | `python scripts/download_ace_rtsw.py` (login node) |
+
+Convención de tiempo: toda serie horaria se etiqueta por el **inicio** de la hora (como NOAA). El H5 horario L2 viene etiquetado por el borde derecho y `load_l2_hourly` lo corre −1 h.
+
+## Baselines
+
+```bash
+python scripts/run_baselines.py --source ace_l2_hourly --save-forecasts   # ~10 s en CPU
+sbatch slurm/run_baselines.sbatch                                         # lo mismo como job
+```
+
+o abrir `notebooks/01_baselines.ipynb`. Resultado en ACE L2, emisiones 2017-01 → 2024-07 (blend ajustado con ≤ 2016):
+
+| Modelo | TIMSE* | RMSE (km/s) | MAE (km/s) |
+|---|---|---|---|
+| blend (naive + 27 d) | 9 305 | 67.0 | 49.5 |
+| naive (oficial) | 13 597 | 83.5 | 59.7 |
+| recurrence27 | 15 861 | 96.4 | 71.4 |
+| trailing27_mean | 15 935 | 86.8 | 67.9 |
+
+\*TIMSE según nuestra hipótesis (`src/swp/eval/metrics.py`) hasta que Benchlab publique la definición oficial.
+
+## Reglas clave de Benchlab
+
+- 72 valores horarios t0+1 … t0+72 (km/s), JSON ≤ 1 MiB, `null` permitido.
+- Solo información publicada en o antes de t0. Contenedor linux/amd64, CPU, ≤ 8 vCPU/32 GB, 15 min, stateless.
+- La submission se publica bajo licencia MIT.

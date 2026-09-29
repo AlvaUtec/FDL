@@ -1,0 +1,16 @@
+name: swp
+channels: [conda-forge]
+dependencies:
+  - python=3.11
+  - numpy
+  - pandas
+  - h5py
+  - pyyaml
+  - matplotlib
+  - pyarrow
+  - jupyterlab
+  - ipykernel
+  - pytest
+  - pip
+  - pip:
+      - -e .

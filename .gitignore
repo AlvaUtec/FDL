@@ -1,0 +1,19 @@
+# data & outputs (live in Engaging pool/scratch)
+data/*
+!data/README.md
+results/*
+!results/.gitkeep
+*.h5
+*.hdf5
+*.zip
+*.parquet
+logs/
+# python
+__pycache__/
+*.egg-info/
+.ipynb_checkpoints/
+.venv/
+.env
+# os
+.DS_Store
+Thumbs.db

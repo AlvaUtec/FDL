@@ -1,0 +1,17 @@
+# Baseline backtest configuration
+data:
+  source: ace_l2_hourly            # ace_l2_hourly | ace_rtsw
+  l2_hourly_file: ace_l2/ACE_AllYears_HourlyCadence.h5
+  rtsw_dir: ace_rtsw
+backtest:
+  horizon_h: 72
+  issue_every_h: 6                 # Benchlab cadence
+  issue_hours_utc: [0, 6, 12, 18]
+  availability_lag_h: 1            # hourly value labelled t (start of hour) is complete at t+1h
+  max_age_h: 72                    # naive fails if no valid obs within 72 h (same as starter kit)
+  start: "1998-04-01"
+  end: "2024-07-01"
+split:
+  fit_end: "2016-12-31"            # blend weights fitted up to here
+  eval_start: "2017-01-01"         # reported "test" window
+models: [naive, recurrence27, trailing27_mean, blend]

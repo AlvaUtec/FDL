@@ -3,6 +3,7 @@
 Plantillas `sbatch` para Engaging. Se lanzan desde la raíz del repo:
 
 ```bash
+conda activate swp && mkdir -p logs
 sbatch slurm/run_baselines.sbatch                    # L2 horario
 SOURCE=ace_rtsw sbatch slurm/run_baselines.sbatch    # archivo real-time NOAA
 ```

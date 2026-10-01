@@ -146,6 +146,11 @@ def main():
         pd.DataFrame(rows).to_csv(idx_csv, mode="a", header=not idx_csv.exists(), index=False)
         part += 1; rows, embs = [], []
 
+    import signal
+    def _term(*_):
+        flush(); print('terminated: partial results saved', flush=True); os._exit(0)
+    signal.signal(signal.SIGTERM, _term)
+
     pool = ThreadPoolExecutor(max_workers=2)                 # download ahead while the GPU works
     futs = [pool.submit(download, k, a.scratch) for _, k in todo[:2]]
     for i, (t, k) in enumerate(todo):

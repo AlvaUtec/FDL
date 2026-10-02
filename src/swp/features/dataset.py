@@ -136,9 +136,15 @@ def build(frame, cfg):
     base = np.where(np.isfinite(base), base, 430.0).astype(np.float32)
     t0 = frame.index[pos].as_unit("ns")          # pandas 3 may use us/s resolution; store ns
     split = assign_splits(t0, cfg["splits"], H)
+    extra = {}
+    if cfg.get("surya"):                           # optional solar features from the Surya model
+        from ..paths import RESULTS
+        from . import surya
+        Xs, ns, extra["surya"] = surya.build_features(t0.asi8, cfg["surya"], cfg["splits"]["train"][1], RESULTS)
+        X, names = np.concatenate([X, Xs], axis=1), names + ns
     meta = {"feature_names": names, "channels": CHANNELS, "frame_start": str(frame.index[0]),
             "n_hours": T, "horizon_h": H, "availability_lag_h": lag,
-            "split_codes": SPLIT_CODES, "config": cfg}
+            "split_codes": SPLIT_CODES, "config": cfg, **extra}
     return {"X_tab": X, "Y": Y.astype(np.float32), "base": base, "pos": pos.astype(np.int64),
             "t0": t0.asi8.astype(np.int64), "split": split, "channels": ch}, meta
 

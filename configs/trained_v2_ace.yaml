@@ -1,0 +1,63 @@
+# v2_ace: ACE-only models on the SDO era (2010-2024) — reference for the Surya ablation
+run_name: v2_ace
+data:
+  source: ace_rtsw                 # ace_rtsw (NOAA real-time = scored product) | ace_l2_hourly
+  l2_hourly_file: ace_l2_caltech_asc/processed/ACE_AllYears_HourlyCadence.h5
+  rtsw_dir: ace_rtsw_noaa
+
+dataset:
+  horizon_h: 72
+  availability_lag_h: 1            # row labelled t (start of hour) is usable from t+1h
+  issue_every_h: 1                 # one sample per hour (training AND stored predictions)
+  seq_hours: 168                   # CNN input window (7 days)
+
+# Split by issue time t0. The last 72 h before each boundary are purged from the earlier
+# split so no training target falls inside validation/test.
+splits:
+  train: ["2010-06-01", "2019-12-31"]   # SDO era only (Surya embeddings exist from 2010-05)
+  val:   ["2020-01-01", "2020-12-31"]   # first year never seen by Surya's solar-wind head
+  test:  ["2021-01-01", "2024-12-31"]   # S3 archive of SDO images ends 2024-12
+
+loss_weighting: none               # plain MSE (unbiased); timse = weight -ln P(V >= v)
+
+models:
+  ridge:
+    alphas: [0.1, 1, 10, 100, 1000, 10000, 100000]
+  xgb:
+    n_tasks: 8                     # Slurm array size; the 72 leads are split across tasks
+    n_estimators: 4000
+    learning_rate: 0.03
+    max_depth: 7
+    min_child_weight: 20
+    subsample: 0.8
+    colsample_bytree: 0.6
+    early_stopping_rounds: 150
+  nn:
+    seeds: [0, 1, 2, 3, 4]         # one Slurm array task per seed -> ensemble
+    epochs: 60
+    batch_size: 4096
+    lr: 0.002
+    weight_decay: 0.0001
+    patience: 8
+    hidden: 256
+    channels: 64
+    dropout: 0.1
+
+predict:
+  n_shards: 16                     # Slurm array size per model for the prediction jobs
+
+evaluate:
+  issue_hours_utc: [0, 6, 12, 18]  # headline metrics at the Benchlab cadence
+  speed_bins: [0, 350, 400, 450, 500, 550, 600, 700, 2000]
+  event_threshold_kms: 550         # fast-wind event detection (POD/FAR/HSS)
+  # approximate solar-cycle phases (SILSO), by calendar year
+  phases:
+    "C23 max":      [2000, 2002]
+    "C23 decline":  [2003, 2006]
+    "C23/24 min":   [2007, 2009]
+    "C24 rise":     [2010, 2011]
+    "C24 max":      [2012, 2014]
+    "C24 decline":  [2015, 2017]
+    "C24/25 min":   [2018, 2020]
+    "C25 rise":     [2021, 2022]
+    "C25 max":      [2023, 2026]

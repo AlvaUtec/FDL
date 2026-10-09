@@ -43,6 +43,32 @@ models:
     channels: 64
     dropout: 0.1
 
+# Hyperparameter search on this run's dataset (slurm/trained/submit_hpo.sh). Validation only.
+hpo:
+  select_by: val_rmse              # val_rmse | val_timse
+  ridge_alphas: [1, 10, 100, 1000, 10000, 100000, 1000000, 10000000]   # v1 hit the 1e4 edge
+  xgb:
+    n_trials: 32                   # Slurm array size (trial 0 = current settings)
+    leads: [6, 24, 48, 72]         # representative leads, scored together
+    device: cpu                    # CPU array on mit_normal (GPU limit is 2 per user)
+    space:
+      max_depth: [3, 4, 5, 6, 7, 8]
+      min_child_weight: [20, 50, 100, 300, 1000]
+      learning_rate: [0.02, 0.05]
+      subsample: [0.6, 0.8]
+      colsample_bytree: [0.3, 0.5, 0.7]
+      lambda: [1, 10, 100]
+  nn:
+    n_trials: 16                   # GPU array, at most 2 at a time
+    seed: 0
+    space:
+      hidden: [128, 256, 512]
+      channels: [32, 64]
+      dropout: [0.1, 0.2, 0.3, 0.5]
+      weight_decay: [0.0001, 0.001, 0.01, 0.05]
+      lr: [0.0005, 0.001, 0.002]
+      batch_size: [2048, 4096]
+
 predict:
   n_shards: 16                     # Slurm array size per model for the prediction jobs
 

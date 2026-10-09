@@ -34,10 +34,23 @@ class TimseWeight:
 
 
 def weights_for(y, cfg, wfn):
-    """Per-element weights for targets y (NaN -> 0)."""
-    if cfg.get("loss_weighting", "timse") == "timse":
+    """Per-element loss weights for targets y (NaN -> 0).
+
+    loss_weighting: timse -> TIMSE weight w(y) (mean ~1 over the training distribution)
+                    none  -> 1 (plain MSE)
+                    mix   -> (1 - loss_mix) + loss_mix * w(y), loss_mix in [0, 1]
+    """
+    mode = cfg.get("loss_weighting", "timse")
+    ok = np.isfinite(y)
+    if mode == "timse":
         return wfn(y)
-    return np.isfinite(y).astype(np.float32)
+    if mode == "none":
+        return ok.astype(np.float32)
+    if mode == "mix":
+        lam = float(cfg["loss_mix"])
+        assert 0.0 <= lam <= 1.0, "loss_mix must be in [0, 1]"
+        return np.where(ok, (1.0 - lam) + lam * wfn(y), 0.0).astype(np.float32)
+    raise ValueError(f"unknown loss_weighting: {mode}")
 
 
 def weighted_mse(y, p, w):

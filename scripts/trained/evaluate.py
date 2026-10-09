@@ -19,7 +19,7 @@ t0 = pd.to_datetime(np.asarray(ds["t0"]), utc=True)
 split = np.asarray(ds["split"])
 H = Y.shape[1]
 SPLITS = {v: k for k, v in D.SPLIT_CODES.items()}
-ORDER = ["naive", "recurrence27", "trailing27_mean", "blend", "ridge", "xgb", "nn"]
+ORDER = ["naive", "recurrence27", "trailing27_mean", "blend", "ridge", "xgb", "nn", "ensemble"]
 
 P = {}
 with Timer("load predictions"):
@@ -30,6 +30,11 @@ with Timer("load predictions"):
         df = pd.concat([pd.read_parquet(s) for s in shards], ignore_index=True)
         assert len(df) == len(Y) and (df.t0.values == t0.values).all(), d.name
         P[d.name] = df[[f"p{k}" for k in range(1, H + 1)]].to_numpy(np.float64)
+# simple averages of trained models (no extra training); default: ensemble = mean(ridge, xgb, nn)
+for name, members in ecfg.get("ensembles", {"ensemble": ["ridge", "xgb", "nn"]}).items():
+    if all(m in P for m in members):
+        P[name] = np.mean([P[m] for m in members], axis=0)
+        print(f"{name} = mean({', '.join(members)})")
 models = [m for m in ORDER if m in P] + [m for m in P if m not in ORDER]
 print("models:", models)
 

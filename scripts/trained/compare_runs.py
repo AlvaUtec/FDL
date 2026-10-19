@@ -2,7 +2,7 @@
 """Paired comparison of models from different runs on 90-day blocks (protocol F1).
 
     python scripts/trained/compare_runs.py --ref configs/trained_v3_mse.yaml:ridge \
-        --cand configs/trained_v3_mix25.yaml:ridge configs/trained_v3_mix50.yaml:xgb [--split test]
+        --cand configs/trained_v3_mix25.yaml:ensemble configs/trained_v3_mix50.yaml:ridge+nn [--split test]
 
 Targets, issue times and splits come from the reference run's dataset; candidates are joined on
 t0, and every model is scored on the same (t0, lead) pairs at the Benchlab issue hours. Prints the
@@ -25,6 +25,14 @@ def spec(s):
 
 
 def load_preds(cfg, model, H):
+    """Predictions of one model as a DataFrame indexed by t0. Ensembles are not stored on disk:
+    'ensemble' (or a name in cfg.evaluate.ensembles) and 'a+b+c' are rebuilt as the mean of members."""
+    ens = cfg.get("evaluate", {}).get("ensembles", {"ensemble": ["ridge", "xgb", "nn"]})
+    members = ens.get(model) or (model.split("+") if "+" in model else None)
+    if members:
+        parts = [load_preds(cfg, m, H) for m in members]
+        idx = parts[0].index
+        return sum(p.reindex(idx) for p in parts) / len(parts)
     shards = sorted((run_dir(cfg) / "predictions" / model).glob("shard_*.parquet"))
     assert shards, f"no predictions for {cfg['run_name']}:{model}"
     df = pd.concat([pd.read_parquet(f) for f in shards], ignore_index=True)

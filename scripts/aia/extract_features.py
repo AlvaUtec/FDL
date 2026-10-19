@@ -12,12 +12,18 @@ Output  $SWP_DATA/ch_features/ch_<YYYY>.parquet   one row per target time (src/s
                                                   193 A with the mask of every extractor
 Resumable: target times already processed with all their inputs are skipped.
 """
-import argparse
 import os
-import sys
-import time
-from multiprocessing import Pool
-from pathlib import Path
+
+# Parallelism comes from the process pool: one BLAS/OpenMP thread per worker. OpenBLAS also aborts
+# when it sees more than 128 cores (Engaging login nodes), so set this before numpy is imported.
+for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+    os.environ[_v] = "1"
+
+import argparse  # noqa: E402
+import sys  # noqa: E402
+import time  # noqa: E402
+from multiprocessing import Pool  # noqa: E402
+from pathlib import Path  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))

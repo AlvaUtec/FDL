@@ -84,7 +84,7 @@ def table(sub, cols):
     for m in cols:
         y, p = s.obs.to_numpy(), s[m].to_numpy()
         rows.append({"model": m, "RMSE": rmse(y, p), "MAE": mae(y, p), "bias": float(np.mean(p - y)),
-                     "TIMSE": timse(y, p), "corr": float(np.corrcoef(y, p)[0, 1]) if len(y) > 2 else np.nan, "n": len(y)})
+                     "TIMSE": timse(y, p, "all"), "corr": float(np.corrcoef(y, p)[0, 1]) if len(y) > 2 else np.nan, "n": len(y)})
     return pd.DataFrame(rows)
 
 

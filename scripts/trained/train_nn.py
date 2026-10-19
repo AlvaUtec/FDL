@@ -121,7 +121,7 @@ if a.val_metrics:                                   # validation scores of the b
                 preds.append(net(*inp.batch(idx)).float().cpu().numpy())
     P = np.concatenate(preds) * 100.0 + base[cad][:, None]
     y = Y[cad]
-    res = {"tag": tag, "params": nc, "val_rmse": rmse(y, P), "val_timse": timse(y, P),
+    res = {"tag": tag, "params": nc, "val_rmse": rmse(y, P), "val_timse": timse(y, P, "all"),
            "val_bias": float(np.nanmean(P - y)), "best_epoch": int(np.argmin([h["val_wmse"] for h in hist]) + 1),
            "epochs_run": len(hist), "train_seconds": time.time() - t_start}
     json.dump(res, open(out / f"{tag}_val.json", "w"), indent=1)

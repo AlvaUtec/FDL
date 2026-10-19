@@ -8,7 +8,7 @@ Saved as plain .npy files in a directory (fast, memory-mappable):
     X_tab (N, F) float32   tabular features (NaN allowed)
     Y (N, H) float32       observed speed at t0+k
     base (N,) float32      persistence reference used for residual targets
-    t0 (N,) int64 ns, pos (N,) int64, split (N,) int8 (0 train, 1 val, 2 test, -1 purged)
+    t0 (N,) int64 ns, pos (N,) int64, split (N,) int8 (0 train, 1 val, 2 test, 3 holdout, -1 purged/gap)
     channels (T, C) float32  hourly inputs for the CNN (V, logN, logT, Bt, Bz), NaN = missing
     meta.json              feature names, channel names, frame start, config
 """
@@ -21,7 +21,7 @@ import pandas as pd
 from ..data.frame import CHANNELS
 
 ROT = 655                   # ~27.27 d synodic rotation in hours
-SPLIT_CODES = {"train": 0, "val": 1, "test": 2}
+SPLIT_CODES = {"train": 0, "val": 1, "test": 2, "holdout": 3}
 
 
 def causal_ffill(x, limit=None):
@@ -76,6 +76,9 @@ def channel_matrix(frame):
 
 
 def assign_splits(t0, splits_cfg, horizon_h):
+    """Split code per issue time. Each split is [start, end] by calendar day (end=None: to the end
+    of the data). The last `horizon_h` hours of every bounded split are purged so no target falls
+    in the next split; days not covered by any split (explicit gaps, e.g. 90 d) stay -1."""
     split = np.full(len(t0), -1, np.int8)
     t0 = pd.DatetimeIndex(t0)
     for name, (a, b) in splits_cfg.items():

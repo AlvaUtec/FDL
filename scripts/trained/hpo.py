@@ -75,12 +75,12 @@ if a.model == "xgb":
         pt = btr[tr_sub] + b.predict(dtr_sub, iteration_range=(0, n))
         yv, yt = Yva[cad, k - 1], Ytr[tr_sub, k - 1]
         ys.append(yv); ps.append(pv); ytr_s.append(yt); ptr_s.append(pt)
-        per_lead.append({"lead": k, "best_iteration": n, "val_rmse": rmse(yv, pv), "val_timse": timse(yv, pv),
+        per_lead.append({"lead": k, "best_iteration": n, "val_rmse": rmse(yv, pv), "val_timse": timse(yv, pv, "all"),
                          "train_rmse": rmse(yt, pt), "seconds": time.time() - t})
         print(per_lead[-1], flush=True)
     y, P = np.concatenate(ys), np.concatenate(ps)
     res = {"model": "xgb", "trial": a.trial, "override": override, "params": p, "device": dev,
-           "leads": hc["leads"], "val_rmse": rmse(y, P), "val_timse": timse(y, P),
+           "leads": hc["leads"], "val_rmse": rmse(y, P), "val_timse": timse(y, P, "all"),
            "val_bias": float(np.nanmean(P - y)), "train_rmse": rmse(np.concatenate(ytr_s), np.concatenate(ptr_s)),
            "per_lead": per_lead, "seconds": time.time() - t_start}
 

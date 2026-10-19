@@ -59,7 +59,10 @@ with Timer(f"{a.model} shard {a.shard} ({len(idx)} issue times)"):
                 for i in range(0, len(idx), 8192):
                     b = torch.arange(i, min(i + 8192, len(idx)), device=dev)
                     out.append(net(*inp.batch(b)).float().cpu().numpy())
-            acc += np.concatenate(out) * 100.0 + base[:, None]
+            pk = np.concatenate(out) * 100.0 + base[:, None]
+            acc += pk
+            if cfg["predict"].get("nn_per_seed", False):     # seed-noise estimate for the paired protocol
+                preds[f"nn_{c.stem}"] = pk.astype(np.float32)
             print("  used", c.name)
         preds["nn"] = (acc / len(ckpts)).astype(np.float32)
 

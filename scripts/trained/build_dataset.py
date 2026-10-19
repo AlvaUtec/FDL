@@ -18,7 +18,10 @@ with Timer("build features"):
 out = sub(cfg, "dataset")
 D.save(ds, meta, out)
 tr = ds["split"] == 0
-wfn = TimseWeight().fit(ds["Y"][tr])
+twc = cfg.get("timse_weight", {})                 # default = legacy weights of runs v1-v3
+wfn = TimseWeight().fit(ds["Y"][tr], t0=ds["t0"][tr], thresholds=twc.get("thresholds", "all"),
+                        block_days=twc.get("block_days"), issue_hours_utc=twc.get("issue_hours_utc"))
+print("TIMSE weight:", wfn.info)
 json.dump(wfn.to_dict(), open(out / "timse_weight.json", "w"))
 counts = {k: int((ds["split"] == c).sum()) for k, c in D.SPLIT_CODES.items()}
 print("samples:", len(ds["t0"]), "| features:", ds["X_tab"].shape[1], "| splits:", counts)

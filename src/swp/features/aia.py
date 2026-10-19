@@ -17,7 +17,12 @@ import pandas as pd
 BASE = ["frac", "frac_low", "frac_cm15"] + [f"lon{a:+d}" for a in range(-60, 60, 10)] + \
        ["lat_cm30", "largest", "dark"]
 MAG = ["br_mean", "imbalance"]
-GLOBAL = ["logI193_mean", "bright_cm30", "ca_unc", "logmed193", "logmed211"]
+GLOBAL = ["logI193_mean", "bright_cm30", "ca_unc"]
+# Absolute on-disk brightness (degradation-corrected). Off by default: the AIA response table (V10,
+# also the latest VER_NUM in JSOC aia.response, checked 2026-10-19) has a flat last epoch from
+# 2020-06-01 (EFFA_P1 ~ 0), so after 2020 these features mix instrument degradation with solar
+# activity, exactly in the test / holdout period. Enable with aia.absolute_brightness: true.
+ABSOLUTE = ["logmed193", "logmed211"]
 
 
 def load_table(root, drop_bad_quality=True):
@@ -34,7 +39,7 @@ def load_table(root, drop_bad_quality=True):
     return df.sort_values("_t").drop_duplicates("_t").reset_index(drop=True)
 
 
-def groups(cols, extractors, magnetic=True, glob=True):
+def groups(cols, extractors, magnetic=True, glob=True, absolute=False):
     """[(name, key column, feature columns)] present in the table."""
     out = []
     for ex in extractors:
@@ -45,7 +50,7 @@ def groups(cols, extractors, magnetic=True, glob=True):
         if magnetic and mag:
             out.append((f"{ex}_mag", f"{ex}_br_mean", mag))
     if glob:
-        g = [c for c in GLOBAL if c in cols]
+        g = [c for c in GLOBAL + (ABSOLUTE if absolute else []) if c in cols]
         out.append(("global", "logI193_mean", g))
     return out
 
@@ -60,7 +65,8 @@ def build_features(t0_ns, acfg, data_root):
     df = load_table(Path(data_root) / acfg.get("dir", "ch_features"), acfg.get("drop_bad_quality", True))
     t0 = np.asarray(t0_ns, dtype=np.int64)
     cols, names, info = [], [], {"n_targets": int(len(df))}
-    for gname, key, feats in groups(df.columns, exs, acfg.get("magnetic", True), acfg.get("global", True)):
+    for gname, key, feats in groups(df.columns, exs, acfg.get("magnetic", True), acfg.get("global", True),
+                                    acfg.get("absolute_brightness", False)):
         feats = [c for c in feats if df[c].notna().any()]       # e.g. logmed* without correction table
         if not feats:
             continue

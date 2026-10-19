@@ -58,6 +58,7 @@ del archivo sinóptico final de JSOC y, si falta, del árbol NRT. Se puede re-la
 python scripts/aia/get_correction_table.py                  # una vez: tabla de degradación AIA (V10, la de aiapy)
 sbatch slurm/aia/02_extract_features.sbatch                 # features por target, un año por tarea
 python scripts/aia/extract_features.py --summary            # cobertura y área media por extractor
+srun -p mit_quicktest -c 8 --mem=16G -t 00:15:00 python scripts/aia/diagnose_masks.py --per-year 12   # ca/chm por etapa
 for a in insitu th km ca chm vote all; do MODELS="ridge" bash slurm/trained/submit_pipeline.sh configs/trained_x3_$a.yaml; done
 python scripts/trained/compare_runs.py --ref configs/trained_x3_insitu.yaml:ridge --leads 36-72 \
     --cand configs/trained_x3_{th,km,ca,chm,vote,all}.yaml:ridge
@@ -68,4 +69,7 @@ CHIMERA (Garton 2018), `vote` consenso de km/ca/chm. Con HMI se descartan region
 Preprocesamiento (`src/swp/aia/image.py`): DN → DN/s, corrección suave de abrillantamiento al limbo de
 Verbeeck et al. 2014 (radios 0.70/0.95/1.08/1.12 R☉) y división por la mediana del disco; la degradación
 (fórmula de aiapy, `src/swp/aia/degradation.py`) solo afecta a las features de brillo absoluto `logmed*`.
+Estas se calculan pero X3 no las usa por defecto (`aia.absolute_brightness: false`). La tabla V10 es la
+versión más reciente en JSOC `aia.response` (consultado el 2026-10-19), y su última época, desde el
+2020-06-01, es plana. Por eso, después de 2020 mezclarían degradación instrumental con actividad solar.
 Imágenes de control mensuales con las máscaras de cada extractor en `$SWP_RESULTS/ch_qc/`.

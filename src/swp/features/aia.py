@@ -1,0 +1,80 @@
+"""Coronal-hole features as tabular inputs (Exp X3): concatenation of several extractors.
+
+Per-target-time features come from scripts/aia/extract_features.py ($SWP_DATA/ch_features/*.parquet,
+definitions in src/swp/aia/features.py). For an issue time t0 and each lag L (days) we take the latest
+target time whose 193 image has T_OBS <= t0 - availability_min - L and is no older than max_age_h
+(NaN otherwise). This is done separately for every extractor, for its magnetic features (HMI only at
+2 target times per day) and for the global features, so a missing 171 or HMI image only blanks the
+features that need it. Lags 0-6 d follow a coronal hole across the disk; 27 d is the same longitude
+one rotation earlier (recurrence without L1 history). availability_min = 18: the live NRT latency is
+~16 min and the training images are taken at HH:40, 20 min before each issue time.
+"""
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+BASE = ["frac", "frac_low", "frac_cm15"] + [f"lon{a:+d}" for a in range(-60, 60, 10)] + \
+       ["lat_cm30", "largest", "dark"]
+MAG = ["br_mean", "imbalance"]
+GLOBAL = ["logI193_mean", "bright_cm30", "ca_unc", "logmed193", "logmed211"]
+
+
+def load_table(root, drop_bad_quality=True):
+    files = sorted(Path(root).glob("ch_*.parquet"))
+    if not files:
+        raise FileNotFoundError(f"no CH feature files in {root} (run scripts/aia/extract_features.py)")
+    df = pd.concat([pd.read_parquet(f) for f in files], ignore_index=True)
+    df = df[(df.error == "") & df.t_obs.notna()]
+    if drop_bad_quality:
+        df = df[df.quality == 0]
+    t = df.t_obs
+    t = t.dt.tz_convert(None) if t.dt.tz is not None else t
+    df = df.assign(_t=t.to_numpy().astype("datetime64[ns]").astype(np.int64))
+    return df.sort_values("_t").drop_duplicates("_t").reset_index(drop=True)
+
+
+def groups(cols, extractors, magnetic=True, glob=True):
+    """[(name, key column, feature columns)] present in the table."""
+    out = []
+    for ex in extractors:
+        base = [f"{ex}_{c}" for c in BASE if f"{ex}_{c}" in cols]
+        if base:
+            out.append((ex, f"{ex}_frac", base))
+        mag = [f"{ex}_{c}" for c in MAG if f"{ex}_{c}" in cols]
+        if magnetic and mag:
+            out.append((f"{ex}_mag", f"{ex}_br_mean", mag))
+    if glob:
+        g = [c for c in GLOBAL if c in cols]
+        out.append(("global", "logI193_mean", g))
+    return out
+
+
+def build_features(t0_ns, acfg, data_root):
+    """t0_ns: int64 ns issue times. Returns (X (N, F) float32 with NaN where no image, names, info)."""
+    exs = acfg.get("extractors", ["km", "ca", "chm", "vote"])
+    lags = acfg.get("lags_days", [0, 1, 2, 3, 4, 5, 6, 27])
+    avail = int(acfg.get("availability_min", 18) * 60 * 10**9)
+    max_age = int(acfg.get("max_age_h", 14) * 3600 * 10**9)
+    day = 86400 * 10**9
+    df = load_table(Path(data_root) / acfg.get("dir", "ch_features"), acfg.get("drop_bad_quality", True))
+    t0 = np.asarray(t0_ns, dtype=np.int64)
+    cols, names, info = [], [], {"n_targets": int(len(df))}
+    for gname, key, feats in groups(df.columns, exs, acfg.get("magnetic", True), acfg.get("global", True)):
+        feats = [c for c in feats if df[c].notna().any()]       # e.g. logmed* without correction table
+        if not feats:
+            continue
+        g = df[np.isfinite(df[key].to_numpy(float))]
+        times = g._t.to_numpy()
+        F = g[feats].to_numpy(np.float32)
+        info[f"n_{gname}"] = int(len(g))
+        for lag in lags:
+            cutoff = t0 - avail - lag * day
+            i = np.searchsorted(times, cutoff, side="right") - 1
+            j = np.maximum(i, 0)
+            ok = (i >= 0) & ((cutoff - times[j]) <= max_age) if len(times) else np.zeros(len(t0), bool)
+            cols.append(np.where(ok[:, None], F[j], np.nan) if len(times) else np.full((len(t0), len(feats)), np.nan))
+            names += [f"{c}_lag{lag}d" for c in feats]
+            if lag == lags[0]:
+                info[f"coverage_lag0_{gname}"] = float(ok.mean())
+    return np.concatenate(cols, axis=1).astype(np.float32), names, info

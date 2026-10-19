@@ -51,3 +51,21 @@ python scripts/aia/download_synoptic.py --summary                 # cobertura en
 ```
 193 y 211 Å, 4 imágenes por día (05:40, 11:40, 17:40, 23:40 UT, ~20 min antes de cada t0, como en vivo),
 del archivo sinóptico final de JSOC y, si falta, del árbol NRT. Se puede re-lanzar para rellenar huecos.
+
+## Agujeros coronales (Exp X2) y prueba con imágenes (Exp X3)
+
+```bash
+python scripts/aia/get_correction_table.py                  # una vez: tabla de degradación AIA (V10, la de aiapy)
+sbatch slurm/aia/02_extract_features.sbatch                 # features por target, un año por tarea
+python scripts/aia/extract_features.py --summary            # cobertura y área media por extractor
+for a in insitu th km ca chm vote all; do MODELS="ridge" bash slurm/trained/submit_pipeline.sh configs/trained_x3_$a.yaml; done
+python scripts/trained/compare_runs.py --ref configs/trained_x3_insitu.yaml:ridge --leads 36-72 \
+    --cand configs/trained_x3_{th,km,ca,chm,vote,all}.yaml:ridge
+```
+Extractores (`src/swp/aia/extractors.py`): `th` umbral fijo, `km` k-means 193+211 (Inceoglu 2022),
+`ca` umbral por región tipo CATCH (Heinemann 2019), `chm` valles de histogramas 2D 171/193/211 tipo
+CHIMERA (Garton 2018), `vote` consenso de km/ca/chm. Con HMI se descartan regiones de flujo balanceado.
+Preprocesamiento (`src/swp/aia/image.py`): DN → DN/s, corrección suave de abrillantamiento al limbo de
+Verbeeck et al. 2014 (radios 0.70/0.95/1.08/1.12 R☉) y división por la mediana del disco; la degradación
+(fórmula de aiapy, `src/swp/aia/degradation.py`) solo afecta a las features de brillo absoluto `logmed*`.
+Imágenes de control mensuales con las máscaras de cada extractor en `$SWP_RESULTS/ch_qc/`.

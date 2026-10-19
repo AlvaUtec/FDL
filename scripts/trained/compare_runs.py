@@ -44,6 +44,7 @@ ap.add_argument("--ref", required=True, help="config.yaml:model")
 ap.add_argument("--cand", required=True, nargs="+", help="config.yaml:model ...")
 ap.add_argument("--split", default="test")
 ap.add_argument("--block-days", type=int, default=90)
+ap.add_argument("--leads", default=None, help="e.g. 36-72: score only these lead hours")
 ap.add_argument("--n-boot", type=int, default=5000)
 ap.add_argument("--allow-holdout", action="store_true")
 a = ap.parse_args()
@@ -65,6 +66,10 @@ for c in a.cand:
     ccfg, cmodel = spec(c)
     P[f"{ccfg['run_name']}:{cmodel}"] = load_preds(ccfg, cmodel, H).reindex(t0).to_numpy(np.float64)
 
+if a.leads:
+    lo, hi = map(int, a.leads.split("-"))
+    Y = Y[:, lo - 1:hi]
+    P = {k: v[:, lo - 1:hi] for k, v in P.items()}
 table = block_table(Y, P, t0, rows=rows, block_days=a.block_days)
 out = []
 for name in P:
@@ -72,7 +77,7 @@ for name in P:
         continue
     res = paired(table, name, ref_name, n_boot=a.n_boot)
     out.append({"compared_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"), "split": a.split,
-                "block_days": a.block_days, **res, "verdict": verdict(res)})
+                "block_days": a.block_days, "leads": a.leads or "1-72", **res, "verdict": verdict(res)})
 df = pd.DataFrame(out)
 cols = ["cand", "ref", "n_blocks", "TIMSE_cand", "TIMSE_ref", "mean_rel", "ci_lo", "ci_hi",
         "frac_blocks_better", "sign_test_p", "verdict"]

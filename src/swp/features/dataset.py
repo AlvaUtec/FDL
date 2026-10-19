@@ -145,6 +145,11 @@ def build(frame, cfg):
         from . import surya
         Xs, ns, extra["surya"] = surya.build_features(t0.asi8, cfg["surya"], cfg["splits"]["train"][1], RESULTS)
         X, names = np.concatenate([X, Xs], axis=1), names + ns
+    if cfg.get("aia"):                             # optional coronal-hole features (Exp X2/X3)
+        from ..paths import DATA
+        from . import aia
+        Xa, na, extra["aia"] = aia.build_features(t0.asi8, cfg["aia"], DATA)
+        X, names = np.concatenate([X, Xa], axis=1), names + na
     meta = {"feature_names": names, "channels": CHANNELS, "frame_start": str(frame.index[0]),
             "n_hours": T, "horizon_h": H, "availability_lag_h": lag,
             "split_codes": SPLIT_CODES, "config": cfg, **extra}

@@ -1,0 +1,114 @@
+import numpy as np
+import pandas as pd
+import pytest
+
+pytest.importorskip("astropy")
+from astropy.io import fits  # noqa: E402
+
+from swp.aia.features import process_target  # noqa: E402
+from swp.aia.image import geometry  # noqa: E402
+from swp.features import aia  # noqa: E402
+
+N = 512
+
+
+def _hdr(w, t):
+    h = fits.Header()
+    h["CRPIX1"] = h["CRPIX2"] = (N + 1) / 2
+    h["CDELT1"] = h["CDELT2"] = 4.8
+    h["R_SUN"] = 200.0
+    h["CRLT_OBS"] = 4.0
+    h["EXPTIME"] = 2.0
+    h["QUALITY"] = 0
+    h["WAVELNTH"] = w
+    h["T_OBS"] = t
+    return h
+
+
+def _scene(d, t, ch_lon=20.0, seed=0):
+    """CH (dark in 171/193/211, unipolar), filament (dark in 193/211, bipolar), limb brightening."""
+    rng = np.random.default_rng(seed)
+    r, lat, lon, mu, _ = geometry((N, N), _hdr(193, t))
+    on = np.isfinite(r)
+    ch = (np.abs(lat - 5) < 9) & (np.abs(lon - ch_lon) < 9)
+    fil = (np.abs(lat + 25) < 2) & (np.abs(lon + 20) < 15)
+    paths = {}
+    for w, qs, chf, ff in ((171, 800, 0.35, 0.9), (193, 1500, 0.2, 0.35), (211, 500, 0.2, 0.35)):
+        img = np.where(on, qs * (1 + 0.6 * np.nan_to_num(r) ** 6) * np.exp(rng.normal(0, 0.1, (N, N))), 0.0)
+        img[ch] *= chf
+        img[fil] *= ff
+        p = d / f"{w}_{seed}.fits"
+        fits.HDUList([fits.PrimaryHDU(), fits.CompImageHDU(img.astype(np.int16), header=_hdr(w, t))]).writeto(p)
+        paths[w] = str(p)
+    hm = fits.Header()
+    hm["CRPIX1"] = hm["CRPIX2"] = (N + 1) / 2
+    hm["CDELT1"] = hm["CDELT2"] = 4.0
+    hm["RSUN_OBS"] = 960.0
+    hm["CRLT_OBS"] = 4.0
+    hm["CROTA2"] = 180.0
+    r2, lat2, lon2, mu2, _ = geometry((N, N), hm)
+    B = np.where(np.isfinite(r2), rng.normal(0, 3, (N, N)), np.nan)
+    c2 = (np.abs(lat2 - 5) < 9) & (np.abs(lon2 - ch_lon) < 9)
+    B[c2] += 8 * mu2[c2]
+    f2 = (np.abs(lat2 + 25) < 4) & (np.abs(lon2 + 20) < 15)
+    B[f2] += np.where(lat2[f2] > -25, 20, -20)
+    p = d / f"hmi_{seed}.fits"
+    fits.HDUList([fits.PrimaryHDU(), fits.CompImageHDU(B.astype(np.float32), header=hm)]).writeto(p)
+    paths["hmi"] = str(p)
+    return paths
+
+
+def test_extractors_find_ch_and_reject_filament(tmp_path):
+    f = process_target(_scene(tmp_path, "2015-03-01T11:40:05Z"))
+    expected = np.deg2rad(18) ** 2 / (2 * np.pi)
+    for ex in ("ca", "chm", "vote"):                       # magnetic check removes the filament
+        assert abs(f[f"{ex}_frac_low"] - expected) / expected < 0.15, ex
+        assert f[f"{ex}_lon-20"] < 0.1 * expected, ex
+        assert f[f"{ex}_imbalance"] > 0.5, ex
+    assert f["km_frac_low"] > f["ca_frac_low"]             # k-means alone keeps the filament
+    assert f["ca_lon+20"] > f["ca_lon+10"] > 0
+
+
+def test_lagged_table_no_leak(tmp_path):
+    rows = []
+    for k, t in enumerate(pd.date_range("2015-03-01 05:40:05", periods=8, freq="6h")):
+        p = _scene(tmp_path, t.strftime("%Y-%m-%dT%H:%M:%S.84Z"), -40 + 3.3 * k, seed=k)
+        if t.hour not in (11, 23):
+            p = {193: p[193], 211: p[211]}
+        rows.append({**process_target(p), "target_utc": f"{t:%Y-%m-%dT%H:%M}", "error": ""})
+    df = pd.DataFrame(rows)
+    df["t_obs"] = pd.to_datetime(df.t_obs.str.replace("Z", ""), utc=True)
+    (tmp_path / "feat").mkdir()
+    df.to_parquet(tmp_path / "feat" / "ch_2015.parquet")
+    t0 = pd.date_range("2015-03-02 00:00", periods=4, freq="6h", tz="UTC").as_unit("ns")
+    X, names, info = aia.build_features(t0.asi8, {"lags_days": [0], "dir": "feat"}, tmp_path)
+    assert info["coverage_lag0_chm"] == 1.0 and info["coverage_lag0_ca"] == 1.0
+    km = X[:, names.index("km_frac_lag0d")]
+    assert np.all(np.isfinite(km))
+    # 06 and 18 UT issues: only 193/211 targets 20 min before; CHIMERA falls back to the 6 h older one
+    chm_ok = np.isfinite(X[:, names.index("chm_frac_lag0d")])
+    assert chm_ok.all()
+
+
+def test_verbeeck_limb_correction_flattens_profile():
+    from swp.aia.image import limb_weight, prep_euv
+    h = _hdr(193, "2015-03-01T11:40:05Z")
+    r, lat, lon, mu, rpix = geometry((N, N), h)
+    img = np.where(np.isfinite(r), 1000 * (1 + 0.8 * np.nan_to_num(r) ** 8), 0.0).astype(np.float32)
+    I, _, _ = prep_euv(img, h)
+    edge, centre = np.nanmean(I[(r > 0.96) & (r < 0.99)]), np.nanmean(I[r < 0.5])
+    assert abs(edge / centre - 1) < 0.05                    # raw image: 1.6x brighter at the edge
+    assert limb_weight(np.array([0.5, 0.7, 0.95, 1.0, 1.2])).tolist() == [0, 0, 1, 1, 0]
+
+
+def test_degradation_formula(tmp_path):
+    from swp.aia import degradation as D
+    p = tmp_path / "t.txt"
+    p.write_text(
+        "DATE VER_NUM WAVE_STR WAVELNTH T_START T_STOP EFFA_P1 EFFA_P2 EFFA_P3 EFF_AREA EFF_WVLN\n"
+        "2020-11-19 10 193_THIN 193 2010-03-24T00:00:00.000Z 2015-01-01T00:00:00.000Z 0.0 0.0 0.0 2.0 193\n"
+        "2020-11-19 10 193_THIN 193 2015-01-01T00:00:00.000Z 2030-01-01T00:00:00.000Z -1e-4 0.0 0.0 1.5 193\n")
+    D.load_table.cache_clear()
+    assert np.isclose(D.factor(193, "2012-01-01", p), 1.0)
+    assert np.isclose(D.factor(193, "2015-01-11", p), 0.75 * (1 - 1e-3))
+    assert np.isnan(D.factor(171, "2015-01-11", p))

@@ -23,3 +23,7 @@ Thumbs.db
 
 # competition documents (organizer PDFs, not redistributed)
 docs/benchlab/*.pdf
+
+# local documents (not shared in the repo)
+docs/*.md
+docs/*.pptx

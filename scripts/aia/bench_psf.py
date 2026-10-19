@@ -31,9 +31,19 @@ def stand_in_map(wave):
     from swp.aia.image import read_fits
     idx = pd.read_csv(DATA / "aia_synoptic" / "index" / "index_2016.csv", dtype={"wave": str})
     f = idx[(idx.wave == str(wave)) & idx.status.isin(["ok", "cached"])].file.iloc[0]
-    d, h = read_fits(DATA / "aia_synoptic" / f)
+    d, h0 = read_fits(DATA / "aia_synoptic" / f)
     big = np.kron(np.nan_to_num(d), np.ones((4, 4), np.float32)) / 16
-    h = h.copy()
+    # only the WCS / observer keys: some synoptic headers carry unparsable cards (e.g. OSCNMEAN)
+    from astropy.io import fits
+    h = fits.Header()
+    for k in ("CDELT1", "CDELT2", "CRPIX1", "CRPIX2", "CRVAL1", "CRVAL2", "CUNIT1", "CUNIT2", "CTYPE1",
+              "CTYPE2", "CROTA2", "WAVELNTH", "WAVEUNIT", "TELESCOP", "INSTRUME", "DATE-OBS", "T_OBS",
+              "EXPTIME", "RSUN_OBS", "RSUN_REF", "DSUN_OBS", "HGLN_OBS", "HGLT_OBS", "CRLN_OBS", "CRLT_OBS"):
+        try:
+            if k in h0:
+                h[k] = h0[k]
+        except Exception:  # noqa: BLE001
+            pass
     for k in ("CDELT1", "CDELT2"):
         h[k] = float(h[k]) / 4
     for k in ("CRPIX1", "CRPIX2"):

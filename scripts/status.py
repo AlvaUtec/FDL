@@ -51,7 +51,7 @@ def queue():
         print(f"  {name:12s} " + ", ".join(f"{k}: {v}" for k, v in sorted(c.items())))
 
 
-def aia(scan=True, times_per_day=4, waves=("0193", "0211")):
+def aia(scan=True):
     hr("AIA synoptic download (X1)")
     logs = sorted((ROOT / "logs").glob("aia-x1_*.out"))
     if logs:
@@ -75,14 +75,18 @@ def aia(scan=True, times_per_day=4, waves=("0193", "0211")):
         print("  no data in", root)
         return
     today = datetime.now(timezone.utc).date()
-    print(f"\n  files on disk ({root}):")
-    print(f"    {'year':6s} " + " ".join(f"{w:>14s}" for w in waves) + "   GB")
+    waves = sorted(d.name for d in root.iterdir() if d.is_dir() and d.name not in ("index",))
+    # expected images per day: 4 for the main channels (193/211), 2 for the extra AIA channels and HMI
+    tpd = {w: 4 if w in ("0193", "0211") else 2 for w in waves}
+    print(f"\n  files on disk ({root}):  % of {', '.join(f'{w}:{n}/d' for w, n in tpd.items())}")
+    print(f"    {'year':6s} " + " ".join(f"{w:>10s}" for w in waves) + "   GB")
     tot_gb = 0.0
     for y in range(2010, today.year + 1):
         start, end = max(date(y, 1, 1), FIRST_AIA), min(date(y, 12, 31), today)
-        expected = ((end - start).days + 1) * times_per_day
+        ndays = (end - start).days + 1
         cells, gb = [], 0.0
         for w in waves:
+            expected = ndays * tpd[w]
             d = root / w / str(y)
             n = 0
             if d.exists():
@@ -90,9 +94,9 @@ def aia(scan=True, times_per_day=4, waves=("0193", "0211")):
                     if e.name.endswith(".fits"):
                         n += 1
                         gb += e.stat().st_size / 1e9
-            cells.append(f"{n:5d}/{expected:5d} {100 * n / expected:3.0f}%")
+            cells.append(f"{n:5d} {100 * n / expected:3.0f}%")
         tot_gb += gb
-        print(f"    {y:<6d} " + " ".join(f"{c:>14s}" for c in cells) + f"   {gb:.1f}")
+        print(f"    {y:<6d} " + " ".join(f"{c:>10s}" for c in cells) + f"   {gb:.1f}")
     print(f"    total {tot_gb:.1f} GB")
 
 

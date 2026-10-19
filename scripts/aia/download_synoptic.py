@@ -5,6 +5,7 @@ For every day and target time (default 05:40, 11:40, 17:40, 23:40 UT, i.e. ~20 m
 Benchlab issue time, matching the ~16-20 min latency of the live NRT feed) and every wavelength,
 pick the image closest to the target with T in [target - 60 min, target + 10 min] from the final
 synoptic archive (2-min cadence, ~8 days behind) and, for the most recent days, from the NRT tree.
+`--waves hmi` fetches the hourly 1k HMI line-of-sight magnetograms (data/hmi/fits) the same way.
 
     python scripts/aia/download_synoptic.py --year 2015                 # one year (Slurm array task)
     python scripts/aia/download_synoptic.py --start 2026-10-01 --end 2026-10-19
@@ -32,8 +33,9 @@ from pathlib import Path
 UA = "FDL-Benchlab-AIA-X1/1.0 (python-urllib)"
 FIRST_DAY = datetime(2010, 5, 13, tzinfo=timezone.utc)
 _NAME = re.compile(r'href="(AIA(\d{8})_(\d{4}|\d{6})_(\d{4})\.fits)"')
+_HMI = re.compile(r'href="(hmi\.M_720s(?:_nrt)?\.(\d{8})_(\d{6})_TAI\.fits)"')   # 1k magnetograms, hourly
 _CARD = {k: re.compile(rb"%s\s*=\s*'?([^'/]+?)'?\s*(?:/|\s{2,})" % k.encode())
-         for k in ("T_OBS", "QUALITY", "EXPTIME", "WAVELNTH")}
+         for k in ("T_OBS", "T_REC", "QUALITY", "EXPTIME", "WAVELNTH")}
 FIELDS = ["target_utc", "wave", "file", "t_obs", "quality", "exptime", "bytes", "tree", "status"]
 _lock = threading.Lock()
 
@@ -66,10 +68,15 @@ def list_dir(url):
     st, data = http(url)
     out = {}
     if st == 200:
-        for name, ymd, hms, wave in _NAME.findall(data.decode("utf-8", "replace")):
+        txt = data.decode("utf-8", "replace")
+        for name, ymd, hms, wave in _NAME.findall(txt):
             hms = hms + "00" if len(hms) == 4 else hms
             t = datetime.strptime(ymd + hms, "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc)
             out[(t, int(wave))] = name
+        for name, ymd, hms in _HMI.findall(txt):           # TAI is UTC + 37 s: negligible here
+            t = datetime.strptime(ymd + hms, "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc)
+            if (t, "hmi") not in out or "_nrt" in out[(t, "hmi")]:
+                out[(t, "hmi")] = name                     # prefer the definitive series
     with _lock:
         _list_cache[url] = (st, out)
     return st, out
@@ -86,10 +93,21 @@ def header(data):
 
 def candidates(host, target, wave, recent):
     """Closest image to `target` within [-60, +10] min, from the final tree, else NRT (recent days)."""
+    lo, hi = target - timedelta(minutes=60), target + timedelta(minutes=10)
+    if wave == "hmi":                                      # HMI 1k magnetograms: one folder per day
+        found = []
+        for d in sorted({lo.date(), target.date(), hi.date()}):
+            url = f"https://{host}/data/hmi/fits/{d:%Y/%m/%d}/"
+            st, files = list_dir(url)
+            found += [(abs((t - target).total_seconds()), t, name, url)
+                      for (t, w), name in files.items() if w == "hmi" and lo <= t <= hi]
+        if found:
+            _, t, name, url = min(found)
+            return "hmi", t, name, url
+        return None
     trees = [("final", f"https://{host}/data/aia/synoptic")]
     if recent:
         trees.append(("nrt", f"https://{host}/data/aia/synoptic/nrt"))
-    lo, hi = target - timedelta(minutes=60), target + timedelta(minutes=10)
     hours = [target.replace(minute=0, second=0)]                      # the target's own hour first
     hours += [h for h in sorted({lo.replace(minute=0, second=0), hi.replace(minute=0, second=0)}) if h not in hours]
     for tree, base in trees:
@@ -115,7 +133,7 @@ def fetch(job, host, out, recent_days, now):
     if c is None:
         return {**row, "status": "missing"}
     tree, t, name, url = c
-    dest = out / f"{wave:04d}" / f"{target:%Y}" / name
+    dest = out / (wave if isinstance(wave, str) else f"{wave:04d}") / f"{target:%Y}" / name
     row.update(file=str(dest.relative_to(out)), tree=tree)
     if dest.exists() and dest.stat().st_size > 100_000:
         data = dest.open("rb").read(40000)
@@ -130,7 +148,7 @@ def fetch(job, host, out, recent_days, now):
         os.replace(tmp, dest)
         size, status = len(data), "ok"
     h = header(data)
-    return {**row, "t_obs": h["T_OBS"], "quality": h["QUALITY"], "exptime": h["EXPTIME"],
+    return {**row, "t_obs": h["T_OBS"] or h["T_REC"], "quality": h["QUALITY"], "exptime": h["EXPTIME"],
             "bytes": size, "status": status}
 
 
@@ -162,7 +180,7 @@ def summary(out):
     print(f"{'year':6s} {'wave':>5s} {'targets':>8s} {'ok':>7s} {'missing':>8s} {'errors':>7s} {'q!=0':>6s}  GB")
     for f in files:
         rows = list(csv.DictReader(f.open()))
-        for wave in sorted({r["wave"] for r in rows}, key=int):
+        for wave in sorted({r["wave"] for r in rows}, key=lambda w: (not w.isdigit(), w.zfill(5))):
             rs = [r for r in rows if r["wave"] == wave]
             ok = [r for r in rs if r["status"] in ("ok", "cached")]
             bad_q = sum(1 for r in ok if r["quality"] not in ("0", "0.0", ""))
@@ -179,7 +197,7 @@ def main():
     ap.add_argument("--start", default=f"{FIRST_DAY:%Y-%m-%d}")
     ap.add_argument("--end", default=f"{now:%Y-%m-%d}")
     ap.add_argument("--times", default="05:40,11:40,17:40,23:40", help="target UT times, comma separated")
-    ap.add_argument("--waves", default="193,211")
+    ap.add_argument("--waves", default="193,211", help="AIA wavelengths and/or 'hmi' (1k magnetograms)")
     ap.add_argument("--host", default="jsoc1.stanford.edu")
     ap.add_argument("--threads", type=int, default=2)
     ap.add_argument("--recent-days", type=int, default=100000,
@@ -198,7 +216,7 @@ def main():
         end = min(end, datetime(a.year, 12, 31, tzinfo=timezone.utc))
     start = max(start, FIRST_DAY)
     times = [tuple(map(int, s.split(":"))) for s in a.times.split(",")]
-    waves = [int(w) for w in a.waves.split(",")]
+    waves = [w if w == "hmi" else int(w) for w in a.waves.split(",")]
     jobs = []
     d = start
     while d <= end:

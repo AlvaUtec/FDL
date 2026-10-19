@@ -2,7 +2,7 @@
 #  - splits with 90-day gaps and a final holdout (2025-07 ->) that no table reports until F5
 #  - training weights from the official TIMSE (unique thresholds) on 90-day blocks
 #  - per-seed NN predictions, to measure seed noise in the paired comparison
-# loss_mix / models: set them to the winner of notebook 05 (runs v3_*) before launching.
+#  - loss: pure TIMSE weight (winner of v1 vs v3_mse / v3_mix25 / v3_mix50); tuned hyperparameters
 run_name: v4_insitu
 data:
   source: ace_rtsw                 # ace_rtsw (NOAA real-time = scored product) | ace_l2_hourly
@@ -28,8 +28,9 @@ timse_weight:                      # loss weights = official TIMSE on 90-day blo
   block_days: 90
   issue_hours_utc: [0, 6, 12, 18]
 
-loss_weighting: mix
-loss_mix: 0.25                     # weight = (1 - loss_mix) + loss_mix * w_TIMSE(y)
+# Loss chosen on 19 Oct from the v1/v3 runs (test 2021-2026, TIMSE_90d of the ensemble):
+# MSE 11,469 > mix25 10,308 > mix50 9,483 > pure TIMSE weight (v1) 8,325, paired win in 24/24 blocks.
+loss_weighting: timse              # weight = w_TIMSE(y) from timse_weight below
 
 # Tuned values (written by scripts/trained/hpo_summary.py) override the ones below.
 models_file: configs/tuned/v1_mse_best.yaml

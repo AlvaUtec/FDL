@@ -26,6 +26,12 @@ LON_EDGES = np.arange(-60, 61, 10)
 LAT_BAND = 30.0
 
 
+def dns(data, hdr, geo):
+    """DN/s on the disk (NaN elsewhere): the synoptic files are DN, not exposure-normalised."""
+    exp = float(hdr.get("EXPTIME", 1.0)) or 1.0
+    return np.where(np.isfinite(data) & np.isfinite(geo[0]), data / exp, np.nan).astype(np.float32)
+
+
 def obs_time(hdr):
     """Observation time of an AIA ('2016-03-01T11:40:05.84Z') or HMI ('2016.03.01_11:36:00_TAI') header;
     the 37 s TAI-UTC offset is irrelevant here. None if missing."""
@@ -37,7 +43,7 @@ def obs_time(hdr):
     if not m:
         return None
     y, mo, d, hh, mi, ss = m.groups()
-    return pd.Timestamp(f"{y}-{mo}-{d}T{hh}:{mi}:{float(ss):09.6f}")
+    return pd.Timestamp(f"{y}-{mo}-{d}T{hh}:{mi}:00") + pd.Timedelta(seconds=float(ss))   # ss may be 60
 
 
 def mask_features(m, I193, geo, br=None):
@@ -85,6 +91,7 @@ def process_target(paths, with_masks=False, degr_table=None):
     if paths.get(171):
         d171, h171 = read_fits(paths[171])
         if d171.shape == d193.shape:
+            dns171 = dns(d171, h171, geo)
             I171, _, med171 = prep_euv(d171, h171, geo, degr_table=degr_table)
             out["logmed171"] = float(np.log10(med171)) if med171 > 0 else np.nan
     br = None
@@ -102,7 +109,8 @@ def process_target(paths, with_masks=False, degr_table=None):
     out["bright_cm30"] = float((w * ((I193 > 2.5) & inner & (np.abs(lonz) < 30))).sum() / (2 * np.pi * geo[4] ** 2))
     masks = {"th": E.threshold(I193, geo), "km": E.kmeans_2cc(I193, I211, geo)}
     masks["ca"], out["ca_unc"] = E.catch_like(I193, geo, br)
-    masks["chm"] = E.chimera_like(I171, I193, I211, geo, br, float(h193.get("CDELT1", 2.4))) if I171 is not None else None
+    masks["chm"] = (E.chimera_like(dns171, dns(d193, h193, geo), dns(d211, h211, geo), geo, br,
+                                   float(h193.get("CDELT1", 2.4))) if I171 is not None else None)
     masks["vote"] = E.vote([masks["km"], masks["ca"], masks["chm"]])
     for ex, m in masks.items():
         for k, v in mask_features(m, I193, geo, br).items():

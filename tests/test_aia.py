@@ -34,7 +34,8 @@ def _scene(d, t, ch_lon=20.0, seed=0):
     ch = (np.abs(lat - 5) < 9) & (np.abs(lon - ch_lon) < 9)
     fil = (np.abs(lat + 25) < 2) & (np.abs(lon + 20) < 15)
     paths = {}
-    for w, qs, chf, ff in ((171, 800, 0.35, 0.9), (193, 1500, 0.2, 0.35), (211, 500, 0.2, 0.35)):
+    # quiet Sun ~400 / 500 / 80 DN/s (EXPTIME 2 s); CH at 40 / 15 / 10 % (weak contrast in 171)
+    for w, qs, chf, ff in ((171, 800, 0.4, 0.9), (193, 1000, 0.15, 0.35), (211, 160, 0.10, 0.35)):
         img = np.where(on, qs * (1 + 0.6 * np.nan_to_num(r) ** 6) * np.exp(rng.normal(0, 0.1, (N, N))), 0.0)
         img[ch] *= chf
         img[fil] *= ff
@@ -159,3 +160,10 @@ def test_targets_get_latest_earlier_hmi(tmp_path):
     assert tg["2015-01-01T11:40"]["hmi"].endswith("a.fits")
     assert tg["2015-01-01T17:40"]["hmi"].endswith("a.fits")
     assert "hmi" not in tg["2015-01-02T05:40"]                     # 18 h old: too old
+
+
+def test_obs_time_formats():
+    from swp.aia.features import obs_time
+    assert str(obs_time({"T_OBS": "2016.04.01_10:59:60_TAI"})) == "2016-04-01 11:00:00"   # seen in a real HMI file
+    assert str(obs_time({"T_OBS": "2016-03-01T11:40:05.84Z"})) == "2016-03-01 11:40:05.840000"
+    assert obs_time({}) is None

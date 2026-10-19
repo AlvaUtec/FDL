@@ -6,15 +6,14 @@
 For every sampled target it reports (fractions of the visible hemisphere, %):
   th                 fixed-threshold mask (reference)
   ca_nomag, ca       CATCH-like mask without / with the flux-imbalance check  -> effect of HMI on ca
-  chm_<pair>_fb      1 if the valley fit of that channel pair fell back to median - 4 MAD
-  chm_<pair>         pixels below that pair's segmentation line alone
-  ca_flip            ca with the HMI map turned by 180 deg (null test: the magnetic information is useless
+  ca_flip           ca with the HMI map turned by 180 deg (null test: the magnetic information is useless
                      if this equals ca)
   corr_171_B(_flip)  Spearman correlation of log I171 with |B_r| on the disk (alignment check: active
                      regions are bright in 171 and strongly magnetised)
   ca_drop_share(_flip)  % of the ca_nomag area in regions with flux imbalance < 10 %
-  chm_and            below all three lines; chm_clean after area >= 1000 arcsec^2; chm after the
-                     unipolarity check (the extractor output)
+  chm_<cond>         pixels passing that CHIMERA condition alone (171/193, 171/211, 211+193)
+  chm_and            all three conditions; chm_nomag after the area filter; chm after the unipolarity
+                     check (the extractor output)
 Output: per-year means on stdout and every row in $SWP_RESULTS/ch_qc/diagnose_masks.csv.
 """
 import os
@@ -51,9 +50,9 @@ def frac(m, geo):
 def diagnose(item):
     t, p = item
     try:
-        d, h = read_fits(p[193]); I193, geo, _ = prep_euv(d, h)
-        d, h2 = read_fits(p[211]); I211, _, _ = prep_euv(d, h2, geo)
-        d, h3 = read_fits(p[171]); I171, _, _ = prep_euv(d, h3, geo)
+        d193, h = read_fits(p[193]); I193, geo, _ = prep_euv(d193, h)
+        d211, h2 = read_fits(p[211]); I211, _, _ = prep_euv(d211, h2, geo)
+        d171, h3 = read_fits(p[171]); I171, _, _ = prep_euv(d171, h3, geo)
         dm, hm = read_fits(p["hmi"]); br = E.br_on_aia(mag_on_grid(dm, hm), geo)
         hf = hm.copy(); hf["CROTA2"] = float(hm.get("CROTA2", 0.0)) + 180.0          # null test: HMI turned 180 deg
         brf = E.br_on_aia(mag_on_grid(dm, hf), geo)
@@ -86,20 +85,14 @@ def diagnose(item):
                                                                    "CDELT1", "RSUN_OBS", "R_SUN", "CRLT_OBS", "NAXIS1"))
             out["aia_hdr"] = " ".join(f"{k}={h3.get(k)}" for k in ("CROTA2", "CRPIX1", "CRPIX2", "CRVAL1", "CRVAL2",
                                                                    "CDELT1", "RSUN_OBS", "R_SUN", "CRLT_OBS", "NAXIS1"))
-        inner = E._inner(I193, geo) & np.isfinite(I171) & np.isfinite(I211)
-        L = {k: np.log10(np.clip(v, 1e-3, None)) for k, v in (("171", I171), ("193", I193), ("211", I211))}
-        m = inner.copy()
-        for a, b in PAIRS:
-            la, lb = L[a][inner], L[b][inner]
-            alpha, beta = E._valley_line(la, lb)
-            cand = np.zeros_like(inner)
-            cand[inner] = (la + lb) / 2 < alpha + beta * (la - lb)
-            out[f"chm_{a}_{b}_fb"] = float(beta == 0.0)
-            out[f"chm_{a}_{b}"] = frac(cand, geo)
-            m &= cand
-        out["chm_and"] = frac(m, geo)
-        out["chm_clean"] = frac(E.clean(m, min_px=int(np.ceil(1000 / 2.4 ** 2)), close_r=1), geo)
-        out["chm"] = frac(E.chimera_like(I171, I193, I211, geo, br, float(h.get("CDELT1", 2.4))), geo)
+        from swp.aia.features import dns
+        D171, D193, D211 = dns(d171, h3, geo), dns(d193, h, geo), dns(d211, h2, geo)
+        disk = E._inner(D193, geo) & np.isfinite(D171) & np.isfinite(D211)
+        c1, c2, c3 = E.chimera_parts(D171, D193, D211, disk)
+        out["chm_171_193"], out["chm_171_211"], out["chm_211_193"] = frac(c1, geo), frac(c2, geo), frac(c3, geo)
+        out["chm_and"] = frac(c1 & c2 & c3, geo)
+        out["chm_nomag"] = frac(E.chimera_like(D171, D193, D211, geo, None), geo)
+        out["chm"] = frac(E.chimera_like(D171, D193, D211, geo, br, float(h.get("CDELT1", 2.4))), geo)
         out["error"] = ""
         return out
     except Exception as e:  # noqa: BLE001

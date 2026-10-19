@@ -14,10 +14,12 @@ ca     CATCH-like (Heinemann et al. 2019): every dark seed gets its own threshol
        60 % matches their "intensity drops by at least 40 % from the quiet-Sun level" at CH boundaries.
        The 4x seed-area cap that stops a region from leaking into the quiet Sun is our own choice.
        With a magnetogram, regions with flux imbalance < 10 % are dropped.
-chm    CHIMERA-like (Garton et al. 2018): for each channel pair (171-193, 171-211, 193-211) a
-       segmentation line is fitted through the valley of the 2-D log-intensity histogram that
-       separates the dark CH cluster from the quiet Sun; CH = below all three lines, area >= 1000
-       arcsec^2 and, with a magnetogram, unipolar (|<B_r>| > 1 G, > 0.1 G for very large holes).
+chm    CHIMERA (Garton et al. 2018) with the candidate thresholds of CHIMERApy / the original IDL code
+       (three channel-ratio conditions on clipped log DN/s, AND-combined), area >= 1000 arcsec^2 and,
+       with a magnetogram, unipolar (|<B_r>| > 1 G, > 0.1 G for regions > 60000 arcsec^2). Works on
+       DN/s without limb correction or median normalisation, as the original. A first version fitted
+       the histogram valleys itself (the paper gives no coefficients); on real data it almost never
+       found a valley, so it was replaced by the published constants.
 vote   pixels flagged by at least 2 of km, ca, chm (whatever is available).
 These are re-implementations of the published ideas on 1024^2 synoptic data, not the original codes.
 """
@@ -124,54 +126,47 @@ def catch_like(I193, geo, br=None, seed_thr=0.35, grid=np.arange(0.20, 0.61, 0.0
 
 
 # ------------------------------------------------------------------------------------------ chm
-def _valley_line(la, lb, nbins=16):
-    """Fit s_thr(d) = alpha + beta d through the histogram valleys of s = (la+lb)/2 per d-bin."""
-    s, d = (la + lb) / 2, la - lb
-    edges = np.quantile(d, np.linspace(0, 1, nbins + 1))
-    xs, ys, ws = [], [], []
-    for a, b in zip(edges[:-1], edges[1:]):
-        v = s[(d >= a) & (d <= b)]
-        if v.size < 500:
-            continue
-        h, e = np.histogram(v, bins=80)
-        h = ndimage.gaussian_filter1d(h.astype(float), 2)
-        c = (e[:-1] + e[1:]) / 2
-        mode = int(np.argmax(h))
-        lo = int(np.searchsorted(c, np.quantile(v, 0.002)))
-        if mode - lo < 3:
-            continue
-        j = lo + int(np.argmin(h[lo:mode]))
-        if h[j] > 0.6 * h[mode] or j == lo:                      # no real valley in this bin
-            continue
-        xs.append((a + b) / 2); ys.append(c[j]); ws.append(v.size)
-    if len(xs) >= 3:
-        beta, alpha = np.polyfit(xs, ys, 1, w=np.sqrt(ws))
-        return alpha, beta
-    # unimodal histogram (no clear CH population): conservative fallback
-    med, mad = np.median(s), np.median(np.abs(s - np.median(s))) * 1.4826
-    return med - 4 * mad, 0.0
+# Candidate segmentation of CHIMERApy (DIAS Solar, chimerapy.chimera.generate_candidate_mask), whose
+# constants come from the original IDL chimera.pro of Garton et al. 2018: log10 DN/s clipped to fixed
+# ranges and scaled to 0-255, three channel-ratio conditions against the on-disk means, combined with AND.
+CHM_CLIP = {171: (1.2, 3.9), 193: (1.4, 3.0), 211: (0.8, 2.7)}
+CHM_T171_193, CHM_T171_211, CHM_T193_211 = 1.5102, 0.6357, 0.7
 
 
-def chimera_like(I171, I193, I211, geo, br=None, cdelt=2.4):
-    inner = _inner(I193, geo) & np.isfinite(I171) & np.isfinite(I211)
-    L = {k: np.log10(np.clip(v, 1e-3, None)) for k, v in (("171", I171), ("193", I193), ("211", I211))}
-    m = inner.copy()
-    for p, q in (("171", "193"), ("171", "211"), ("193", "211")):
-        la, lb = L[p][inner], L[q][inner]
-        alpha, beta = _valley_line(la, lb)
-        cand = np.zeros_like(inner)
-        cand[inner] = (la + lb) / 2 < alpha + beta * (la - lb)
-        m &= cand
+def _chm_scaled(dns, w):
+    lo, hi = CHM_CLIP[w]
+    return (np.clip(np.log10(np.clip(dns, 1e-6, None)), lo, hi) - lo) / (hi - lo) * 255
+
+
+def chimera_parts(dns171, dns193, dns211, disk):
+    """The three CHIMERA candidate conditions on DN/s images (not limb-corrected, not normalised)."""
+    m171, m193, m211 = (float(np.mean(d[disk])) for d in (dns171, dns193, dns211))
+    s171, s193, s211 = _chm_scaled(dns171, 171), _chm_scaled(dns193, 193), _chm_scaled(dns211, 211)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        c171_193 = (s171 / s193) >= m171 * CHM_T171_193 / m193
+        c171_211 = (s171 / s211) >= m171 * CHM_T171_211 / m211
+    c211_193 = (s211 + s193) < CHM_T193_211 * (m193 + m211)
+    return c171_193 & disk, c171_211 & disk, c211_193 & disk
+
+
+def chimera_like(dns171, dns193, dns211, geo, br=None, cdelt=2.4):
+    """CHIMERA (Garton et al. 2018): candidates = AND of the three conditions above, regions >= 1000 arcsec^2
+    and, with a magnetogram, unipolar: |<B_r>| > 1 G (> 0.1 G for regions > 60000 arcsec^2)."""
+    disk = _inner(dns193, geo) & np.isfinite(dns171) & np.isfinite(dns211)
+    a, b, c = chimera_parts(dns171, dns193, dns211, disk)
+    m = a & b & c
     px_arcsec2 = cdelt * cdelt
-    m = clean(m, min_px=int(np.ceil(1000 / px_arcsec2)), close_r=1)
+    # CHIMERApy replaces every kept region by the filled outline of its contour: fill enclosed gaps
+    m = ndimage.binary_fill_holes(m) & disk
+    m = clean(m, min_px=int(np.ceil(1000 / px_arcsec2)))
     if br is not None:
         lab, n = ndimage.label(m)
         for k in range(1, n + 1):
             reg = lab == k
-            b = br[reg]
-            b = b[np.isfinite(b)]
+            v = br[reg]
+            v = v[np.isfinite(v)]
             need = 0.1 if reg.sum() * px_arcsec2 > 60000 else 1.0
-            if not b.size or abs(b.mean()) <= need:
+            if not v.size or abs(v.mean()) <= need:
                 m[reg] = False
     return m
 

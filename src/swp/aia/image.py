@@ -21,6 +21,18 @@ def read_fits(path):
         return np.asarray(hdu.data, dtype=np.float32), hdu.header
 
 
+def solar_radius_px(hdr, cdelt=None):
+    """Solar radius in pixels of THIS image. RSUN_OBS (arcsec) / CDELT1 (arcsec/px) first: the 1024^2
+    synoptic AIA files keep R_SUN of the original 4096^2 image (1614.9 px for CDELT 2.4 instead of
+    ~403 px, i.e. 4x too large), so R_SUN is only a fallback when RSUN_OBS is missing."""
+    cdelt = float(cdelt if cdelt is not None else hdr.get("CDELT1", 2.4))
+    if hdr.get("RSUN_OBS"):
+        return float(hdr["RSUN_OBS"]) / cdelt
+    if hdr.get("R_SUN"):
+        return float(hdr["R_SUN"])
+    return 960.0 / cdelt
+
+
 def geometry(shape, hdr):
     """r (R_sun), latitude, CM longitude (deg), mu for every pixel (NaN off-disk) and R_sun in px."""
     ny, nx = shape
@@ -28,10 +40,9 @@ def geometry(shape, hdr):
     cdelt2 = float(hdr.get("CDELT2", cdelt))
     x0 = float(hdr.get("CRPIX1", (nx + 1) / 2)) - 1 - float(hdr.get("CRVAL1", 0.0)) / cdelt
     y0 = float(hdr.get("CRPIX2", (ny + 1) / 2)) - 1 - float(hdr.get("CRVAL2", 0.0)) / cdelt2
-    if hdr.get("R_SUN"):
-        rpix = float(hdr["R_SUN"])
-    else:
-        rpix = float(hdr.get("RSUN_OBS", 960.0)) / cdelt
+    rpix = solar_radius_px(hdr, cdelt)
+    if not 0.2 * min(shape) < rpix < 0.7 * min(shape):      # full disk must fit in the image
+        raise ValueError(f"solar radius {rpix:.1f} px implausible for a {shape} image")
     yy, xx = np.mgrid[0:ny, 0:nx].astype(np.float32)
     x, y = (xx - x0) / rpix, (yy - y0) / rpix
     rot = np.deg2rad(float(hdr.get("CROTA2", 0.0)))          # HMI images have CROTA2 ~ 180 deg

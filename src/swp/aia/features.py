@@ -11,7 +11,9 @@ process_target({193: path, 211: path, 171: path or None, "hmi": path or None}) -
   <ex>_br_mean, <ex>_br_abs, <ex>_imbalance   with a magnetogram: signed / unsigned mean B_r, |sum|/sum|.|
   ca_unc               CATCH-like boundary uncertainty (relative area spread)
 plus global: logI193_mean, bright_cm30 (active-region proxy), logmed<ch> = log10 of the
-degradation-corrected on-disk median in DN/s (solar-activity level; NaN without correction table), quality.
+degradation-corrected on-disk median in DN/s (solar-activity level; NaN without correction table), quality,
+hmi_dt_h = age of the magnetogram used (h; the 05:40/17:40 targets use the 23:40/11:40 one, rotated
+differentially to the EUV time, so ca is computed the same way at every issue time).
 Extractors: th, km, ca, chm (needs 171), vote (see extractors.py). Missing inputs -> NaN features.
 """
 import numpy as np
@@ -22,6 +24,20 @@ from .image import R_MAX, geometry, mag_on_grid, prep_euv, read_fits
 
 LON_EDGES = np.arange(-60, 61, 10)
 LAT_BAND = 30.0
+
+
+def obs_time(hdr):
+    """Observation time of an AIA ('2016-03-01T11:40:05.84Z') or HMI ('2016.03.01_11:36:00_TAI') header;
+    the 37 s TAI-UTC offset is irrelevant here. None if missing."""
+    import re
+
+    import pandas as pd
+    s = str(hdr.get("T_OBS") or hdr.get("DATE-OBS") or "").strip()
+    m = re.match(r"(\d{4})[.-](\d{2})[.-](\d{2})[T_ ](\d{2}):(\d{2}):(\d{2}(?:\.\d+)?)", s)
+    if not m:
+        return None
+    y, mo, d, hh, mi, ss = m.groups()
+    return pd.Timestamp(f"{y}-{mo}-{d}T{hh}:{mi}:{float(ss):09.6f}")
 
 
 def mask_features(m, I193, geo, br=None):
@@ -72,9 +88,13 @@ def process_target(paths, with_masks=False, degr_table=None):
             I171, _, med171 = prep_euv(d171, h171, geo, degr_table=degr_table)
             out["logmed171"] = float(np.log10(med171)) if med171 > 0 else np.nan
     br = None
-    if paths.get("hmi"):
+    out["hmi_dt_h"] = np.nan
+    if paths.get("hmi"):                       # same target time or the latest earlier one (<= 7 h)
         dm, hm = read_fits(paths["hmi"])
-        br = E.br_on_aia(mag_on_grid(dm, hm), geo)
+        ta, tm = obs_time(h193), obs_time(hm)
+        dt = (ta - tm).total_seconds() / 86400 if ta is not None and tm is not None else 0.0
+        out["hmi_dt_h"] = 24 * dt
+        br = E.br_on_aia(mag_on_grid(dm, hm), geo, dt)
     inner = np.isfinite(I193) & (geo[0] < R_MAX)
     out["logI193_mean"] = float(np.nanmean(np.log10(np.clip(I193[inner], 1e-3, None))))
     lonz = np.nan_to_num(geo[2], nan=999)

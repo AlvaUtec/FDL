@@ -3,9 +3,9 @@
 Per-target-time features come from scripts/aia/extract_features.py ($SWP_DATA/ch_features/*.parquet,
 definitions in src/swp/aia/features.py). For an issue time t0 and each lag L (days) we take the latest
 target time whose 193 image has T_OBS <= t0 - availability_min - L and is no older than max_age_h
-(NaN otherwise). This is done separately for every extractor, for its magnetic features (HMI only at
-2 target times per day) and for the global features, so a missing 171 or HMI image only blanks the
-features that need it. Lags 0-6 d follow a coronal hole across the disk; 27 d is the same longitude
+(NaN otherwise). This is done separately for every extractor, for its magnetic features (HMI from the
+same target time or the latest earlier one, <= 7 h) and for the global features, so a missing 171 or
+HMI image only blanks the features that need it. Lags 0-6 d follow a coronal hole across the disk; 27 d is the same longitude
 one rotation earlier (recurrence without L1 history). availability_min = 18: the live NRT latency is
 ~16 min and the training images are taken at HH:40, 20 min before each issue time.
 """

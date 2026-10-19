@@ -184,7 +184,17 @@ def vote(masks, k=2):
     return np.sum(ms, axis=0) >= min(k, len(ms))
 
 
-def br_on_aia(mag_grid, geo):
-    """Radial field (G) at every AIA pixel from an HMI lat/lon grid (see image.mag_on_grid)."""
+def synodic_rate(lat_deg):
+    """Differential rotation (deg/day, synodic) from the magnetic-feature rate of Snodgrass & Ulrich 1990
+    (sidereal 14.252 - 1.678 sin^2 B - 2.401 sin^4 B) minus the Earth's orbital 0.9856 deg/day."""
+    s2 = np.sin(np.deg2rad(lat_deg)) ** 2
+    return 14.252 - 1.678 * s2 - 2.401 * s2 * s2 - 0.9856
+
+
+def br_on_aia(mag_grid, geo, dt_days=0.0):
+    """Radial field (G) at every AIA pixel from an HMI lat/lon grid (see image.mag_on_grid).
+    dt_days = t_AIA - t_HMI: a feature at HMI longitude L sits at L + omega dt at the AIA time, so the
+    AIA pixel at longitude L is read at L - omega(lat) dt (HMI up to ~6 h older than the EUV image)."""
     grid, le, oe = mag_grid
-    return sample_grid(grid, le, oe, geo[1], geo[2])
+    lon = geo[2] - synodic_rate(geo[1]) * dt_days if dt_days else geo[2]
+    return sample_grid(grid, le, oe, geo[1], lon)

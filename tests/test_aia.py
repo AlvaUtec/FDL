@@ -16,7 +16,8 @@ def _hdr(w, t):
     h = fits.Header()
     h["CRPIX1"] = h["CRPIX2"] = (N + 1) / 2
     h["CDELT1"] = h["CDELT2"] = 4.8
-    h["R_SUN"] = 200.0
+    h["RSUN_OBS"] = 960.0                                  # 200 px at 4.8"/px
+    h["R_SUN"] = 800.0                                     # like the synoptic files: R_SUN of the 4x image
     h["CRLT_OBS"] = 4.0
     h["EXPTIME"] = 2.0
     h["QUALITY"] = 0
@@ -112,3 +113,49 @@ def test_degradation_formula(tmp_path):
     assert np.isclose(D.factor(193, "2012-01-01", p), 1.0)
     assert np.isclose(D.factor(193, "2015-01-11", p), 0.75 * (1 - 1e-3))
     assert np.isnan(D.factor(171, "2015-01-11", p))
+
+
+def test_radius_from_rsun_obs_not_full_res_r_sun():
+    from swp.aia.image import solar_radius_px
+    h = _hdr(193, "2015-03-01T11:40:05Z")
+    assert np.isclose(solar_radius_px(h), 200.0)
+    r = geometry((N, N), h)[0]
+    assert np.isclose(np.isfinite(r).mean(), np.pi * 200 ** 2 / N ** 2, rtol=0.01)
+    real = {"CDELT1": 2.4, "RSUN_OBS": 967.470276, "R_SUN": 1614.9375}   # header of a real synoptic 171 file
+    assert abs(solar_radius_px(real) - 403.1) < 0.1
+
+
+def test_hmi_rotated_to_euv_time():
+    from swp.aia.extractors import br_on_aia, synodic_rate
+    le = oe = np.arange(-90, 90.5, 0.5)
+    grid = np.zeros((len(le) - 1, len(oe) - 1))
+    grid[:, (oe[:-1] >= 0) & (oe[:-1] < 1)] = 10.0                 # feature at CM longitude 0-1 deg at HMI time
+    lat = np.zeros(4, np.float32)
+    lon = np.array([0.5, 13.0, 13.7, 20.0], np.float32)
+    assert br_on_aia((grid, le, oe), (None, lat, lon), 0.0).tolist() == [10, 0, 0, 0]
+    assert 13.2 < synodic_rate(0.0) < 13.3
+    assert br_on_aia((grid, le, oe), (None, lat, lon), 1.0).tolist() == [0, 0, 10, 0]   # 1 day later: ~13.3 deg W
+
+
+def test_targets_get_latest_earlier_hmi(tmp_path):
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "aia"))
+    from extract_features import targets_for_year
+    rows = []
+    for t in ("2015-01-01T05:40", "2015-01-01T11:40", "2015-01-01T17:40", "2015-01-02T05:40"):
+        for w in ("193", "211"):
+            rows.append((t, w, f"{w}/{t[:13]}.fits"))
+    rows += [("2015-01-01T11:40", "hmi", "hmi/a.fits"), ("2014-12-31T23:40", "hmi", "hmi/b.fits")]
+    (tmp_path / "index").mkdir()
+    for t, w, f in rows:
+        (tmp_path / f).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / f).write_bytes(b"x")
+    df = pd.DataFrame(rows, columns=["target_utc", "wave", "file"]).assign(status="ok")
+    df[df.target_utc.str[:4] == "2015"].to_csv(tmp_path / "index" / "index_2015.csv", index=False)
+    df[df.target_utc.str[:4] == "2014"].to_csv(tmp_path / "index" / "index_2014.csv", index=False)
+    tg = targets_for_year(tmp_path, 2015)
+    assert tg["2015-01-01T05:40"]["hmi"].endswith("b.fits")        # 6 h older, from the previous year
+    assert tg["2015-01-01T11:40"]["hmi"].endswith("a.fits")
+    assert tg["2015-01-01T17:40"]["hmi"].endswith("a.fits")
+    assert "hmi" not in tg["2015-01-02T05:40"]                     # 18 h old: too old

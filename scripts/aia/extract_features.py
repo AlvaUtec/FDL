@@ -38,12 +38,23 @@ from swp.paths import DATA, RESULTS  # noqa: E402
 COLORS = {"th": "yellow", "km": "cyan", "ca": "magenta", "chm": "lime", "vote": "red"}
 
 
-def targets_for_year(src, year):
+HMI_MAX_AGE_H = 7      # HMI was downloaded at 11:40 / 23:40: the 05:40 / 17:40 targets use the one 6 h older
+
+
+def _index(src, year):
     f = src / "index" / f"index_{year}.csv"
     if not f.exists():
-        raise FileNotFoundError(f"{f} not found (download first)")
+        return None
     idx = pd.read_csv(f, dtype={"wave": str})
-    idx = idx[idx.status.isin(["ok", "cached"]) & idx.file.notna()]
+    return idx[idx.status.isin(["ok", "cached"]) & idx.file.notna()]
+
+
+def targets_for_year(src, year, hmi_fill=True):
+    """{target_utc: {193, 211, 171?, 'hmi'?: path}}. Targets without their own magnetogram get the latest
+    earlier one within HMI_MAX_AGE_H (never a later one: it would not exist yet in live use)."""
+    idx = _index(src, year)
+    if idx is None:
+        raise FileNotFoundError(f"{src / 'index' / f'index_{year}.csv'} not found (download first)")
     out = {}
     for t, g in idx.groupby("target_utc"):
         d = {}
@@ -54,6 +65,19 @@ def targets_for_year(src, year):
                 d[key] = str(p)
         if 193 in d and 211 in d:
             out[t] = d
+    if hmi_fill:
+        hm = pd.concat([i for i in (_index(src, y) for y in (year - 1, year)) if i is not None])
+        hm = hm[hm.wave == "hmi"]
+        hm = hm.assign(_t=pd.to_datetime(hm.target_utc)).sort_values("_t")
+        hm = hm[[(src / f).exists() for f in hm.file]]
+        times, files = hm._t.to_numpy(), hm.file.to_numpy()
+        for t, d in out.items():
+            if "hmi" in d or not len(times):
+                continue
+            tt = np.datetime64(pd.Timestamp(t))
+            i = np.searchsorted(times, tt, side="right") - 1
+            if i >= 0 and (tt - times[i]) <= np.timedelta64(HMI_MAX_AGE_H, "h"):
+                d["hmi"] = str(src / files[i])
     return out
 
 

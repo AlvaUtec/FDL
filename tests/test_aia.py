@@ -167,3 +167,23 @@ def test_obs_time_formats():
     assert str(obs_time({"T_OBS": "2016.04.01_10:59:60_TAI"})) == "2016-04-01 11:00:00"   # seen in a real HMI file
     assert str(obs_time({"T_OBS": "2016-03-01T11:40:05.84Z"})) == "2016-03-01 11:40:05.840000"
     assert obs_time({}) is None
+
+
+def test_richardson_lucy_restores_contrast(tmp_path):
+    from scipy import ndimage
+    from swp.aia.psf import load_psf, richardson_lucy
+    n = 256
+    yy, xx = np.mgrid[:n, :n]
+    psf = np.exp(-((xx - n / 2) ** 2 + (yy - n / 2) ** 2) / (2 * 3.0 ** 2)) + 1e-4   # core + flat scatter
+    np.save(tmp_path / "psf_193.npy", (psf / psf.sum()).astype(np.float32))
+    p = load_psf(193, str(tmp_path), 128)                                            # binned 2x2
+    assert p.shape == (128, 128) and np.isclose(p.sum(), 1, atol=1e-5)
+    p = load_psf(193, str(tmp_path), 256)
+    truth = np.full((n, n), 100.0)
+    truth[100:140, 100:140] = 10.0                                                    # dark "hole"
+    blurred = np.real(np.fft.ifft2(np.fft.fft2(truth) * np.fft.fft2(np.fft.ifftshift(p))))
+    out = richardson_lucy(blurred, p, iterations=25)
+    hole = (slice(110, 130), slice(110, 130))
+    assert out[hole].mean() < blurred[hole].mean() - 2                                 # darker after deconvolution
+    assert abs(out[20:60, 20:60].mean() - 100) < 2                                     # flux kept away from it
+    assert ndimage.sum(out) == pytest.approx(ndimage.sum(blurred), rel=0.01)

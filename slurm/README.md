@@ -59,6 +59,8 @@ python scripts/aia/get_correction_table.py                  # una vez: tabla de 
 sbatch slurm/aia/02_extract_features.sbatch                 # features por target, un año por tarea
 python scripts/aia/extract_features.py --summary            # cobertura y área media por extractor
 srun -p mit_quicktest -c 8 --mem=16G -t 00:15:00 python scripts/aia/diagnose_masks.py --per-year 12   # ca/chm por etapa
+sbatch -p mit_normal -c 8 --mem=32G -t 01:00:00 --wrap "python scripts/aia/bench_psf.py"   # PSF 193/211 (una vez) y costo
+JSOC_EMAIL=alvamau@mit.edu sbatch slurm/aia/03_km_pairs.sbatch   # km: pares exacto (nivel 1 4096²) vs aproximado
 for a in insitu th km ca chm vote all; do MODELS="ridge" bash slurm/trained/submit_pipeline.sh configs/trained_x3_$a.yaml; done
 python scripts/trained/compare_runs.py --ref configs/trained_x3_insitu.yaml:ridge --leads 36-72 \
     --cand configs/trained_x3_{th,km,ca,chm,vote,all}.yaml:ridge

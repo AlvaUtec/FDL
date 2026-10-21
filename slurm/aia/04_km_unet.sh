@@ -3,13 +3,19 @@
 #   1) CPU array, one task per year 2010-2024: scripts/aia/km_unet_data.py  -> $SWP_DATA/km_unet/pairs_<Y>.npz
 #   2) GPU job after the array (afterany: a failed year is just missing): scripts/aia/km_unet_train.py
 #      -> $SWP_RESULTS/km_unet/ (unet.pt, metrics_by_year.csv, qc_*.png)
-#   bash slurm/aia/04_km_unet.sh          (from ~/FDL, env swp active)
+#   bash slurm/aia/04_km_unet.sh                                   (from ~/FDL, env swp active)
+#   DATA_PART=mit_quicktest DATA_TIME=00:15:00 bash slurm/aia/04_km_unet.sh   (when mit_normal is congested;
+#      one year takes ~5-8 min with 8 CPUs)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 mkdir -p logs
-DATA_JOB=$(sbatch --parsable -J km-unet-data -p mit_normal -c 8 --mem=16G -t 01:00:00 --array=0-14%6 \
+DATA_PART=${DATA_PART:-mit_normal}
+DATA_TIME=${DATA_TIME:-01:00:00}
+DATA_CONC=${DATA_CONC:-6}
+GPU_PART=${GPU_PART:-mit_normal_gpu}
+DATA_JOB=$(sbatch --parsable -J km-unet-data -p "$DATA_PART" -c 8 --mem=16G -t "$DATA_TIME" --array=0-14%"$DATA_CONC" \
   -o logs/%x_%A_%a.out --wrap 'source slurm/trained/_env.sh; python scripts/aia/km_unet_data.py --year $((2010 + SLURM_ARRAY_TASK_ID))')
-TRAIN_JOB=$(sbatch --parsable -J km-unet-train -p mit_normal_gpu --gres=gpu:1 -c 8 --mem=64G -t 03:00:00 \
+TRAIN_JOB=$(sbatch --parsable -J km-unet-train -p "$GPU_PART" --gres=gpu:1 -c 8 --mem=64G -t 03:00:00 \
   --dependency=afterany:${DATA_JOB} -o logs/%x_%j.out --wrap 'source slurm/trained/_env.sh; python scripts/aia/km_unet_train.py --epochs 40')
-echo "data array: ${DATA_JOB}   training (starts after it): ${TRAIN_JOB}"
+echo "data array: ${DATA_JOB} (${DATA_PART})   training (starts after it): ${TRAIN_JOB} (${GPU_PART})"
 echo "progress:   squeue --me    |   tail -f logs/km-unet-train_${TRAIN_JOB}.out"

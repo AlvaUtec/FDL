@@ -61,7 +61,7 @@ def ref_month(ym):
 
 def ref_map(t):
     """Reference map of the hour nearest to t (None if missing)."""
-    t = pd.Timestamp(t).round("h")
+    t = pd.Timestamp(str(t)).round("h")
     m = ref_month(f"{t:%Y-%m}")
     if m is None:
         return None
@@ -156,8 +156,8 @@ def main():
         tg = {t: p for t, p in targets_for_year(DATA / "aia_synoptic", y).items()
               if t.endswith("T11:40") and 171 in p and "hmi" in p}
         ts = sorted(tg)
-        for t in sorted(rng.choice(ts, min(a.per_year, len(ts)), replace=False)):
-            items.append((t, tg[t]))
+        for t in sorted(str(v) for v in rng.choice(ts, min(a.per_year, len(ts)), replace=False)):
+            items.append((t, tg[t]))                     # plain str: numpy.str_ breaks pandas 3
     with Pool(a.workers) as pool:
         res = pool.map(compare, items)
     ok = [r for r in res if r.get("error") == ""]

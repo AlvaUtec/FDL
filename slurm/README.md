@@ -8,8 +8,18 @@ sbatch slurm/run_baselines.sbatch                    # L2 horario
 SOURCE=ace_rtsw sbatch slurm/run_baselines.sbatch    # archivo real-time NOAA
 ```
 
-Particiones públicas: `mit_quicktest` (15 min), `mit_normal` (12 h, CPU), `mit_normal_gpu` (6 h, 2 GPU),
-`mit_preemptable` (48 h, requiere checkpointing). Ajustar a las que tengas acceso (`sinfo`).
+Límites por usuario (documentación de ORCD y `sacctmgr show qos`, 21 oct 2026). Cada tarea de un array
+cuenta como un job para `MaxSubmitPU` (pendientes + corriendo):
+
+| Partición | Tiempo máx. | CPU / GPU / memoria | MaxSubmitPU |
+|---|---|---|---|
+| `mit_normal` | 12 h | 96 / – / 386G | 448 |
+| `mit_normal_gpu` | 6 h | 32 / 2 / 515G | 64 |
+| `mit_quicktest` | 15 min | 48 / – / 193G | **8** |
+| `mit_preemptable` | 48 h | 1024 / 4 / 4T | 256 (puede detenerse: usar `--requeue` y tareas reiniciables) |
+
+En `mit_quicktest` no caben arrays de más de 8 tareas (contando los otros jobs que tengas ahí).
+Ver los límites: `sacctmgr -P show qos format=Name,MaxWall,MaxTRESPU,MaxJobsPU,MaxSubmitPU | grep -E "Name|mit_"`.
 
 ## Modelos entrenados (`slurm/trained/`)
 

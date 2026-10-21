@@ -59,30 +59,45 @@ def threshold(I193, geo, thr=0.35):
 
 
 # ------------------------------------------------------------------------------------------- km
-def _contrast(logI, inner, rng):
+def _contrast(logI, inner, rng, peak="brighter"):
+    """Contrast window mu +- 4 sigma of one component of a 2-Gaussian fit of the log-intensity histogram.
+    Inceoglu et al. 2022 use "the higher peak" (the lower one being the CH pixels); the text does not say
+    whether that is the brighter or the taller component: peak = "brighter" | "taller"."""
     from sklearn.mixture import GaussianMixture
     v = logI[inner]
     s = v[rng.choice(v.size, min(v.size, 40000), replace=False)].reshape(-1, 1)
     g = GaussianMixture(2, random_state=0).fit(s)
-    b = int(np.argmax(g.means_.ravel()))
+    b = int(np.argmax(g.means_.ravel() if peak == "brighter" else g.weights_.ravel()))
     mu, sd = float(g.means_.ravel()[b]), float(np.sqrt(g.covariances_.ravel()[b]))
     lo, hi = mu - 4 * sd, mu + 4 * sd
     return np.clip((logI - lo) / (hi - lo), 0, 1)
 
 
-def kmeans_2cc(I193, I211, geo, seed=0):
+def kmeans_2cc(I193, I211, geo, seed=0, peak="brighter", domain="inner", composite="2d", full=None):
+    """k-means (k = 3) on 193 + 211, darkest cluster = CH (Inceoglu et al. 2022). The paper leaves open
+    (i) which histogram peak sets the window (peak), (ii) which pixels are histogrammed and clustered
+    (domain: "inner" r < 0.95, "disk" r < 1, "image" = whole frame incl. off-limb, needs full=(A193, A211)
+    relative intensities of the whole frame) and (iii) how the 2-channel composite is formed
+    (composite: "2d" = pixel vectors, "mean" = mean of the two contrast-stretched channels).
+    The defaults are the first version; the variants are compared against the published maps of
+    Collin et al. 2024 by scripts/aia/km_variants.py. The mask is always returned on r < 0.95."""
     from sklearn.cluster import KMeans
     rng = np.random.default_rng(seed)
-    inner = _inner(I193, geo) & np.isfinite(I211)
-    a = _contrast(np.log10(np.clip(I193, 1e-3, None)), inner, rng)
-    b = _contrast(np.log10(np.clip(I211, 1e-3, None)), inner, rng)
-    X = np.stack([a[inner], b[inner]], axis=1)
+    if domain == "image":
+        A, B = full
+        fit = np.isfinite(A) & np.isfinite(B) & (A > 0) & (B > 0)
+    else:
+        A, B = I193, I211
+        fit = (_inner(I193, geo) if domain == "inner" else np.isfinite(I193) & np.isfinite(geo[0])) & np.isfinite(I211)
+    a = _contrast(np.log10(np.clip(A, 1e-3, None)), fit, rng, peak)
+    b = _contrast(np.log10(np.clip(B, 1e-3, None)), fit, rng, peak)
+    X = np.stack([a[fit], b[fit]], axis=1) if composite == "2d" else ((a[fit] + b[fit]) / 2)[:, None]
     sub = X[rng.choice(len(X), min(len(X), 60000), replace=False)]
     km = KMeans(3, n_init=3, random_state=seed).fit(sub)
     dark = int(np.argmin(km.cluster_centers_.sum(1)))
-    m = np.zeros_like(inner)
-    m[inner] = km.predict(X) == dark
-    return clean(m, min_px=200, close_r=2)
+    m = np.zeros(I193.shape, bool)
+    m[fit] = km.predict(X) == dark
+    return clean(m & _inner(I193, geo), min_px=200, close_r=2)
 
 
 # ------------------------------------------------------------------------------------------- ca

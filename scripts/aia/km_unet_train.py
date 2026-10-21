@@ -84,6 +84,7 @@ def main():
     ap.add_argument("--base", type=int, default=16)
     ap.add_argument("--depth", type=int, default=4)
     ap.add_argument("--limit", type=int, default=0, help="subsample each split (test runs)")
+    ap.add_argument("--max-minutes", type=float, default=140, help="stop training after this and evaluate the best epoch")
     a = ap.parse_args()
     span = lambda s: list(range(int(s.split("-")[0]), int(s.split("-")[1]) + 1))  # noqa: E731
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -101,6 +102,9 @@ def main():
     Xtr, Ytr = torch.from_numpy(tr[0]), torch.from_numpy(tr[1])
     a.out.mkdir(parents=True, exist_ok=True)
     best, best_iou, hist = None, -1.0, []
+    t_start = time.time()
+    if device == "cpu" and a.epochs > 5:
+        print("WARNING: no GPU visible to torch; training on CPU will be slow", flush=True)
     rng = np.random.default_rng(0)
     for ep in range(a.epochs):
         net.train()
@@ -122,7 +126,7 @@ def main():
             loss.backward()
             opt.step()
             sched.step()
-            tot += float(loss); nb += 1
+            tot += float(loss.detach()); nb += 1
         dv = evaluate(predict_all(net, va[0], device), va[1], va[2])
         miou = float(dv.iou.mean())
         hist.append({"epoch": ep + 1, "loss": tot / nb, "val_iou": miou, "val_area": float(dv.area.mean()),
@@ -130,6 +134,10 @@ def main():
         print(json.dumps({k: round(v, 4) if isinstance(v, float) else v for k, v in hist[-1].items()}), flush=True)
         if miou > best_iou:
             best_iou, best = miou, {k: v.detach().cpu().clone() for k, v in net.state_dict().items()}
+            torch.save(best, a.out / "unet.pt")                    # keep the best so far (time limits)
+        if (time.time() - t_start) / 60 > a.max_minutes:
+            print(f"stopping after epoch {ep + 1}: --max-minutes {a.max_minutes} reached", flush=True)
+            break
     net.load_state_dict(best)
     torch.save(best, a.out / "unet.pt")
     rows = []

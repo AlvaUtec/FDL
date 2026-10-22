@@ -7,6 +7,7 @@
 
 Input   $SWP_DATA/aia_synoptic/index/index_<YYYY>.csv + the FITS it lists (scripts/aia/download_synoptic.py)
         193 and 211 are required; 171 enables the CHIMERA-like extractor, 'hmi' the magnetic checks.
+        kmunet weights: $SWP_KMUNET or $SWP_RESULTS/km_unet/unet.pt (required).
 Output  $SWP_DATA/ch_features/ch_<YYYY>.parquet   one row per target time (src/swp/aia/features.py)
         $SWP_RESULTS/ch_qc/<YYYYMM>.png           first full target (193+211+171+HMI) of each month,
                                                   193 A with the mask of every extractor
@@ -32,10 +33,11 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
 from swp.aia import degradation as DG  # noqa: E402
+from swp.aia import unet as UNET  # noqa: E402
 from swp.aia.features import process_target  # noqa: E402
 from swp.paths import DATA, RESULTS  # noqa: E402
 
-COLORS = {"th": "yellow", "km": "cyan", "ca": "magenta", "chm": "lime", "vote": "red"}
+COLORS = {"th": "yellow", "kmunet": "cyan", "ca": "magenta", "chm": "lime", "vote": "red"}
 
 
 HMI_MAX_AGE_H = 7      # HMI was downloaded at 11:40 / 23:40: the 05:40 / 17:40 targets use the one 6 h older
@@ -121,13 +123,13 @@ def summary(out_dir):
     if not files:
         print("no feature files in", out_dir); return
     print(f"{'year':6s} {'targets':>8s} {'errors':>7s} {'w/171':>6s} {'w/HMI':>6s}   mean CH area (% hemisphere): "
-          f"{'th':>5s} {'km':>5s} {'ca':>5s} {'chm':>5s} {'vote':>5s}")
+          f"{'th':>6s} {'kmunet':>6s} {'ca':>6s} {'chm':>6s} {'vote':>6s}")
     for f in files:
         d = pd.read_parquet(f)
         ok = d[d.error == ""]
-        m = [100 * ok[f"{e}_frac"].mean() if f"{e}_frac" in ok else np.nan for e in ("th", "km", "ca", "chm", "vote")]
+        m = [100 * ok[f"{e}_frac"].mean() if f"{e}_frac" in ok else np.nan for e in ("th", "kmunet", "ca", "chm", "vote")]
         print(f"{f.stem[-4:]:6s} {len(d):8d} {int((d.error != '').sum()):7d} {int(ok.has171.sum()):6d} "
-              f"{int(ok.hashmi.sum()):6d}   {'':27s}" + " ".join(f"{x:5.2f}" for x in m))
+              f"{int(ok.hashmi.sum()):6d}   {'':27s}" + " ".join(f"{x:6.2f}" for x in m))
 
 
 def main():
@@ -147,6 +149,9 @@ def main():
         summary(a.out); return
     if a.year is None:
         ap.error("--year is required (or --summary)")
+    if not os.path.exists(UNET.model_path()):
+        raise SystemExit(f"no kmunet weights at {UNET.model_path()} (train them with slurm/aia/04_km_unet.sh "
+                         "or set SWP_KMUNET); without them the kmunet and vote features would be NaN / 2-of-2")
     global DEGR
     DEGR = str(a.degr_table) if a.degr_table.exists() else None
     if DEGR is None:

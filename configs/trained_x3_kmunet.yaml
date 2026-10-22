@@ -1,6 +1,7 @@
-# Exp X3, arm km: x3_insitu + coronal-hole features from two-channel k-means 193+211 (Inceoglu et al. 2022).
+# Exp X3, arm kmunet: x3_insitu + coronal-hole features from the U-Net that reproduces the Inceoglu et al. 2022
+# maps (trained on Collin et al. 2024; replaced the k-means re-implementation km on 22 Oct 2026).
 # Gate: >= 3 % better TIMSE_90d than x3_insitu on leads 36-72 h (compare_runs.py --leads 36-72).
-run_name: x3_km
+run_name: x3_kmunet
 data:
   source: ace_rtsw                 # ace_rtsw (NOAA real-time = scored product) | ace_l2_hourly
   l2_hourly_file: ace_l2_caltech_asc/processed/ACE_AllYears_HourlyCadence.h5
@@ -22,7 +23,7 @@ splits:
 
 aia:                               # coronal-hole features (src/swp/features/aia.py)
   dir: ch_features                 # under $SWP_DATA (scripts/aia/extract_features.py)
-  extractors: [km]
+  extractors: [kmunet]
   lags_days: [0, 1, 2, 3, 4, 5, 6, 27]
   availability_min: 18             # T_OBS <= t0 - 18 min: live NRT latency ~16 min; images taken at HH:40
   max_age_h: 14                    # 171 and HMI exist at 2 target times per day

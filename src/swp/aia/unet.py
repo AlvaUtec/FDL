@@ -104,8 +104,46 @@ def load_model(path, device="cpu"):
     import torch
     cfg = json.loads(open(str(path) + ".json").read()) if __import__("os").path.exists(str(path) + ".json") else {}
     net = build_unet(cfg.get("base", 16), cfg.get("depth", 4))
-    net.load_state_dict(torch.load(path, map_location=device))
+    net.load_state_dict(torch.load(path, map_location=device, weights_only=True))
     return net.eval().to(device), cfg
+
+
+_MODEL = {}
+
+
+def model_path():
+    """Weights of the kmunet extractor: $SWP_KMUNET, else $SWP_RESULTS/km_unet/unet.pt (written by
+    scripts/aia/km_unet_train.py). The live container ships its own copy and sets SWP_KMUNET."""
+    import os
+    if os.environ.get("SWP_KMUNET"):
+        return os.path.expanduser(os.environ["SWP_KMUNET"])
+    from swp.paths import RESULTS
+    return str(RESULTS / "km_unet" / "unet.pt")
+
+
+def default_model():
+    """The kmunet network, loaded once per process (None if the weights are missing). One torch
+    thread per process by default ($SWP_TORCH_THREADS): extract_features runs one process per core."""
+    import os
+    path = model_path()
+    if path not in _MODEL:
+        if not os.path.exists(path):
+            _MODEL[path] = None
+        else:
+            import torch
+            torch.set_num_threads(int(os.environ.get("SWP_TORCH_THREADS", 1)))
+            _MODEL[path] = load_model(path)[0]
+    return _MODEL[path]
+
+
+def kmunet_mask(I193, I211, hdr, inner, net=None, threshold=0.5):
+    """kmunet extractor: U-Net mask on the 1024^2 image, limited to `inner` (r < R_MAX, like the other
+    extractors). None if there is no model."""
+    net = net if net is not None else default_model()
+    if net is None:
+        return None
+    grid, _ = predict(net, I193, I211, hdr, threshold)
+    return from_grid(grid, I193.shape, hdr) & inner
 
 
 def predict(net, I193, I211, hdr, threshold=0.5):

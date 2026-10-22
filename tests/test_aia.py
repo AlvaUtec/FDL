@@ -60,6 +60,16 @@ def _scene(d, t, ch_lon=20.0, seed=0):
     return paths
 
 
+@pytest.fixture(autouse=True)
+def _no_kmunet(monkeypatch, tmp_path_factory):
+    """By default no U-Net weights: kmunet is NaN and vote = ca AND chm (test_kmunet_* train their own)."""
+    from swp.aia import unet as U
+    monkeypatch.setenv("SWP_KMUNET", str(tmp_path_factory.mktemp("nokm") / "missing.pt"))
+    U._MODEL.clear()
+    yield
+    U._MODEL.clear()
+
+
 def test_extractors_find_ch_and_reject_filament(tmp_path):
     f = process_target(_scene(tmp_path, "2015-03-01T11:40:05Z"))
     expected = np.deg2rad(18) ** 2 / (2 * np.pi)
@@ -67,7 +77,7 @@ def test_extractors_find_ch_and_reject_filament(tmp_path):
         assert abs(f[f"{ex}_frac_low"] - expected) / expected < 0.15, ex
         assert f[f"{ex}_lon-20"] < 0.1 * expected, ex
         assert f[f"{ex}_imbalance"] > 0.5, ex
-    assert f["km_frac_low"] > f["ca_frac_low"]             # k-means alone keeps the filament
+    assert np.isnan(f.get("kmunet_frac", np.nan))           # no weights -> no kmunet features
     assert f["ca_lon+20"] > f["ca_lon+10"] > 0
 
 
@@ -85,8 +95,9 @@ def test_lagged_table_no_leak(tmp_path):
     t0 = pd.date_range("2015-03-02 00:00", periods=4, freq="6h", tz="UTC").as_unit("ns")
     X, names, info = aia.build_features(t0.asi8, {"lags_days": [0], "dir": "feat"}, tmp_path)
     assert info["coverage_lag0_chm"] == 1.0 and info["coverage_lag0_ca"] == 1.0
-    km = X[:, names.index("km_frac_lag0d")]
-    assert np.all(np.isfinite(km))
+    ca = X[:, names.index("ca_frac_lag0d")]
+    assert np.all(np.isfinite(ca))
+    assert "vote_unc_lag0d" in names
     # 06 and 18 UT issues: only 193/211 targets 20 min before; CHIMERA falls back to the 6 h older one
     chm_ok = np.isfinite(X[:, names.index("chm_frac_lag0d")])
     assert chm_ok.all()
@@ -187,3 +198,43 @@ def test_richardson_lucy_restores_contrast(tmp_path):
     assert out[hole].mean() < blurred[hole].mean() - 2                                 # darker after deconvolution
     assert abs(out[20:60, 20:60].mean() - 100) < 2                                     # flux kept away from it
     assert ndimage.sum(out) == pytest.approx(ndimage.sum(blurred), rel=0.01)
+
+
+def test_kmunet_extractor_and_vote_unc(tmp_path, monkeypatch):
+    """kmunet with (untrained, random) weights: runs through process_target, stays inside r < R_MAX,
+    feeds vote (2 of 3) and vote_unc."""
+    torch = pytest.importorskip("torch")
+    import json
+
+    from swp.aia import extractors as E
+    from swp.aia import unet as U
+    from swp.aia.features import process_target as pt
+    from swp.aia.image import R_MAX
+    torch.manual_seed(0)
+    net = U.build_unet(4, 2)
+    w = tmp_path / "unet.pt"
+    torch.save(net.state_dict(), w)
+    json.dump({"base": 4, "depth": 2}, open(str(w) + ".json", "w"))
+    monkeypatch.setenv("SWP_KMUNET", str(w))
+    U._MODEL.clear()
+    paths = _scene(tmp_path, "2015-03-01T11:40:05Z")
+    f, masks, (I193, geo) = pt(paths, with_masks=True)
+    m = masks["kmunet"]
+    assert m is not None and m.shape == I193.shape
+    assert not m[~(np.isfinite(geo[0]) & (geo[0] < R_MAX))].any()
+    assert np.isfinite(f["kmunet_frac"])
+    trio = [masks["kmunet"], masks["ca"], masks["chm"]]
+    assert np.array_equal(masks["vote"], np.sum(trio, axis=0) >= 2)
+    n = np.sum(trio, axis=0)
+    v = (n >= 2).sum()
+    want = ((n >= 1).sum() - (n == 3).sum()) / v if v else np.nan
+    assert np.isclose(f["vote_unc"], want, equal_nan=True)
+
+
+def test_vote_unc_values():
+    from swp.aia import extractors as E
+    a = np.zeros((4, 4), bool); b = a.copy(); c = a.copy()
+    a[:2] = True; b[:2] = True; c[:1] = True               # rows 0: 3 votes, row 1: 2 votes
+    assert np.isclose(E.vote_unc([a, b, c]), (8 - 4) / 8)
+    assert np.isclose(E.vote_unc([a, b, None]), 0.0)      # two methods that agree exactly
+    assert np.isnan(E.vote_unc([a, None, None]))

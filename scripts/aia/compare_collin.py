@@ -17,7 +17,7 @@ one is used; the scores are printed.
 
     srun -p mit_quicktest -c 8 --mem=16G -t 00:15:00 python scripts/aia/compare_collin.py --per-year 12
 Output: per-year means on stdout, every row in $SWP_RESULTS/ch_qc/compare_collin.csv and a few
-$SWP_RESULTS/ch_qc/collin_<date>.png (reference vs our km and ca).
+$SWP_RESULTS/ch_qc/collin_<date>.png (reference vs our kmunet and ca).
 """
 import os
 
@@ -42,7 +42,7 @@ from swp.aia.features import process_target  # noqa: E402
 from swp.aia.image import read_fits, solar_radius_px  # noqa: E402
 from swp.paths import DATA, RESULTS  # noqa: E402
 
-EXTRACTORS = ("th", "km", "ca", "chm", "vote")
+EXTRACTORS = ("th", "kmunet", "ca", "chm", "vote")
 N_REF, R_REF = 200, 100.0
 FLIPS = {"none": lambda a: a, "ud": np.flipud, "lr": np.fliplr, "both": lambda a: a[::-1, ::-1]}
 REF_DIR = [None]
@@ -128,7 +128,7 @@ def qc_png(path, t, ref, grids, I193):
     fig, ax = plt.subplots(1, 3, figsize=(13, 4.6), dpi=100)
     ax[0].imshow(np.log10(np.clip(I193, 0.05, 20)), origin="lower", cmap="gray", vmin=-1.2, vmax=1.0)
     ax[0].set_title(f"{t} UT 193 A (ours, 1024)", fontsize=9)
-    for a, ex in zip(ax[1:], ("km", "ca")):
+    for a, ex in zip(ax[1:], ("kmunet", "ca")):
         a.imshow(ref, origin="lower", cmap="Greys", vmin=0, vmax=1.6)
         if ex in grids:
             a.contour(grids[ex].astype(float), levels=[0.5], colors="red", linewidths=0.8)

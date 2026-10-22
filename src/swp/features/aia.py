@@ -17,7 +17,7 @@ import pandas as pd
 BASE = ["frac", "frac_low", "frac_cm15"] + [f"lon{a:+d}" for a in range(-60, 60, 10)] + \
        ["lat_cm30", "largest", "dark"]
 MAG = ["br_mean", "imbalance"]
-GLOBAL = ["logI193_mean", "bright_cm30", "ca_unc"]
+GLOBAL = ["logI193_mean", "bright_cm30", "ca_unc", "vote_unc"]
 # Absolute on-disk brightness (degradation-corrected). Off by default: the AIA response table (V10,
 # also the latest VER_NUM in JSOC aia.response, checked 2026-10-19) has a flat last epoch from
 # 2020-06-01 (EFFA_P1 ~ 0), so after 2020 these features mix instrument degradation with solar
@@ -57,7 +57,7 @@ def groups(cols, extractors, magnetic=True, glob=True, absolute=False):
 
 def build_features(t0_ns, acfg, data_root):
     """t0_ns: int64 ns issue times. Returns (X (N, F) float32 with NaN where no image, names, info)."""
-    exs = acfg.get("extractors", ["km", "ca", "chm", "vote"])
+    exs = acfg.get("extractors", ["kmunet", "ca", "chm", "vote"])
     lags = acfg.get("lags_days", [0, 1, 2, 3, 4, 5, 6, 27])
     avail = int(acfg.get("availability_min", 18) * 60 * 10**9)
     max_age = int(acfg.get("max_age_h", 14) * 3600 * 10**9)

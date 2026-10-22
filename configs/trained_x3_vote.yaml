@@ -1,4 +1,5 @@
-# Exp X3, arm vote: x3_insitu + coronal-hole features from consensus: pixels flagged by >= 2 of km, ca, chm.
+# Exp X3, arm vote: x3_insitu + coronal-hole features from consensus: pixels flagged by >= 2 of kmunet, ca, chm
+# (+ vote_unc among the global features).
 # Gate: >= 3 % better TIMSE_90d than x3_insitu on leads 36-72 h (compare_runs.py --leads 36-72).
 run_name: x3_vote
 data:

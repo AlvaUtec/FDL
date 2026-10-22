@@ -76,13 +76,16 @@ srun -p mit_quicktest -c 8 --mem=16G -t 00:15:00 python scripts/aia/km_variants.
 bash slurm/aia/04_km_unet.sh   # km opción B: pares sinóptica→mapa (CPU, 2010–2024) y U-Net (GPU) → $SWP_RESULTS/km_unet
 sbatch -J km-unet-eval -p mit_normal_gpu --gres=gpu:1 -c 8 --mem=64G -t 00:20:00 -o logs/%x_%j.out \
     --wrap 'source slurm/trained/_env.sh; python scripts/aia/km_unet_train.py --eval-only'   # métricas y QC sin re-entrenar
-for a in insitu th km ca chm vote all; do MODELS="ridge" bash slurm/trained/submit_pipeline.sh configs/trained_x3_$a.yaml; done
+for a in insitu th kmunet ca chm vote all; do MODELS="ridge" bash slurm/trained/submit_pipeline.sh configs/trained_x3_$a.yaml; done
 python scripts/trained/compare_runs.py --ref configs/trained_x3_insitu.yaml:ridge --leads 36-72 \
-    --cand configs/trained_x3_{th,km,ca,chm,vote,all}.yaml:ridge
+    --cand configs/trained_x3_{th,kmunet,ca,chm,vote,all}.yaml:ridge
 ```
-Extractores (`src/swp/aia/extractors.py`): `th` umbral fijo, `km` k-means 193+211 (Inceoglu 2022),
-`ca` umbral por región tipo CATCH (Heinemann 2019), `chm` valles de histogramas 2D 171/193/211 tipo
-CHIMERA (Garton 2018), `vote` consenso de km/ca/chm. Con HMI se descartan regiones de flujo balanceado.
+Extractores (`src/swp/aia/extractors.py`): `th` umbral fijo, `kmunet` U-Net que reproduce los mapas de
+Inceoglu 2022 (entrenada con Collin et al. 2024; reemplazó al k-means `km` el 22 oct), `ca` umbral por
+región tipo CATCH (Heinemann 2019), `chm` umbrales de CHIMERA 171/193/211 (Garton 2018), `vote` ≥ 2 de
+kmunet/ca/chm, más `vote_unc` (desacuerdo en el borde, Reiss et al. 2021; Linker et al. 2021). Con HMI se
+descartan regiones de flujo balanceado. La extracción necesita los pesos de la U-Net
+(`$SWP_RESULTS/km_unet/unet.pt` o `SWP_KMUNET`).
 Preprocesamiento (`src/swp/aia/image.py`): DN → DN/s, corrección suave de abrillantamiento al limbo de
 Verbeeck et al. 2014 (radios 0.70/0.95/1.08/1.12 R☉) y división por la mediana del disco; la degradación
 (fórmula de aiapy, `src/swp/aia/degradation.py`) solo afecta a las features de brillo absoluto `logmed*`.

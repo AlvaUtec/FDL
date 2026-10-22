@@ -2,9 +2,13 @@
 
 th     fixed threshold on 193 A, I < 0.35 x on-disk median: the value of Rotter et al. 2012 as used by
        Hofmeister et al. 2017 (arXiv:1702.02050, Sect. 3.1) and Reiss et al. 2016. Baseline only.
-km     two-channel k-means after Inceoglu et al. 2022 (193 + 211): contrast window from a 2-Gaussian
-       fit of each log-intensity histogram (mu +- 4 sigma of the brighter peak), k-means with k = 3 on
-       the pixel vectors, darkest cluster = CH, objects < 200 px removed, closing radius 2.
+kmunet Inceoglu et al. 2022 maps reproduced by a small U-Net (src/swp/aia/unet.py) trained on the
+       published maps of Collin et al. 2024 (GFZ doi:10.5880/GFZ.2.7.2024.001), 2010-06 -> 2016;
+       IoU 0.58 vs those maps in 2021-2024 (not seen in training). Replaced km (22 Oct 2026).
+km     (kept for scripts/aia/km_variants.py, not extracted any more) two-channel k-means after Inceoglu
+       et al. 2022 (193 + 211): contrast window from a 2-Gaussian fit of each log-intensity histogram
+       (mu +- 4 sigma of the brighter peak), k-means with k = 3, darkest cluster = CH, objects < 200 px
+       removed, closing radius 2. Marks quiet Sun (33 % of the disk vs 4.4 % in the reference maps).
 ca     CATCH-like (Heinemann et al. 2019): every dark seed gets its own threshold, the one where the
        region's area is most stable against small threshold changes (the boundary sits on the steepest
        intensity gradient); the area spread over +-0.02 is kept as a boundary-uncertainty measure.
@@ -20,7 +24,9 @@ chm    CHIMERA (Garton et al. 2018) with the candidate thresholds of CHIMERApy /
        DN/s without limb correction or median normalisation, as the original. A first version fitted
        the histogram valleys itself (the paper gives no coefficients); on real data it almost never
        found a valley, so it was replaced by the published constants.
-vote   pixels flagged by at least 2 of km, ca, chm (whatever is available).
+vote   pixels flagged by at least 2 of kmunet, ca, chm (both if only two are available), our own design.
+       vote_unc = (area flagged by >= 1 - area flagged by all) / vote area: boundary uncertainty, after
+       the method-agreement maps of Reiss et al. 2021 (ApJ 913, 28) and Linker et al. 2021 (ApJ 918, 21).
 These are re-implementations of the published ideas on 1024^2 synoptic data, not the original codes.
 """
 import numpy as np
@@ -192,6 +198,16 @@ def vote(masks, k=2):
     if len(ms) < 2:
         return None
     return np.sum(ms, axis=0) >= min(k, len(ms))
+
+
+def vote_unc(masks, k=2):
+    """(area flagged by >= 1 method - area flagged by all) / area of vote; NaN without a vote area."""
+    ms = [m for m in masks if m is not None]
+    if len(ms) < 2:
+        return np.nan
+    n = np.sum(ms, axis=0)
+    v = int((n >= min(k, len(ms))).sum())
+    return float(((n >= 1).sum() - (n == len(ms)).sum()) / v) if v else np.nan
 
 
 def synodic_rate(lat_deg):

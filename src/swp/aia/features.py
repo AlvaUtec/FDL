@@ -10,16 +10,19 @@ process_target({193: path, 211: path, 171: path or None, "hmi": path or None}) -
   <ex>_dark            mean log10 intensity (193) inside the CH
   <ex>_br_mean, <ex>_br_abs, <ex>_imbalance   with a magnetogram: signed / unsigned mean B_r, |sum|/sum|.|
   ca_unc               CATCH-like boundary uncertainty (relative area spread)
+  vote_unc             disagreement of kmunet / ca / chm at the boundary (extractors.vote_unc)
 plus global: logI193_mean, bright_cm30 (active-region proxy), logmed<ch> = log10 of the
 degradation-corrected on-disk median in DN/s (solar-activity level; NaN without correction table), quality,
 hmi_dt_h = age of the magnetogram used (h; the 05:40/17:40 targets use the 23:40/11:40 one, rotated
 differentially to the EUV time, so ca is computed the same way at every issue time).
-Extractors: th, km, ca, chm (needs 171), vote (see extractors.py). Missing inputs -> NaN features.
+Extractors: th, kmunet (needs the U-Net weights, unet.model_path), ca, chm (needs 171), vote (see
+extractors.py). Missing inputs -> NaN features.
 """
 import numpy as np
 from scipy import ndimage
 
 from . import extractors as E
+from . import unet as U
 from .image import R_MAX, geometry, mag_on_grid, prep_euv, read_fits
 
 LON_EDGES = np.arange(-60, 61, 10)
@@ -107,11 +110,13 @@ def process_target(paths, with_masks=False, degr_table=None):
     lonz = np.nan_to_num(geo[2], nan=999)
     w = np.where(inner, 1.0 / np.maximum(np.nan_to_num(geo[3], nan=1), 0.2), 0.0)
     out["bright_cm30"] = float((w * ((I193 > 2.5) & inner & (np.abs(lonz) < 30))).sum() / (2 * np.pi * geo[4] ** 2))
-    masks = {"th": E.threshold(I193, geo), "km": E.kmeans_2cc(I193, I211, geo)}
+    masks = {"th": E.threshold(I193, geo), "kmunet": U.kmunet_mask(I193, I211, h193, inner)}
     masks["ca"], out["ca_unc"] = E.catch_like(I193, geo, br)
     masks["chm"] = (E.chimera_like(dns171, dns(d193, h193, geo), dns(d211, h211, geo), geo, br,
                                    float(h193.get("CDELT1", 2.4))) if I171 is not None else None)
-    masks["vote"] = E.vote([masks["km"], masks["ca"], masks["chm"]])
+    trio = [masks["kmunet"], masks["ca"], masks["chm"]]
+    masks["vote"] = E.vote(trio)
+    out["vote_unc"] = E.vote_unc(trio)
     for ex, m in masks.items():
         for k, v in mask_features(m, I193, geo, br).items():
             out[f"{ex}_{k}"] = v

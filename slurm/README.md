@@ -74,6 +74,8 @@ JSOC_EMAIL=alvamau@mit.edu sbatch slurm/aia/03_km_pairs.sbatch   # km: pares exa
 srun -p mit_quicktest -c 8 --mem=16G -t 00:15:00 python scripts/aia/compare_collin.py --per-year 12   # vs mapas de Inceoglu (Collin 2024)
 srun -p mit_quicktest -c 8 --mem=16G -t 00:15:00 python scripts/aia/km_variants.py --per-year 10       # km: puntos abiertos del paper
 bash slurm/aia/04_km_unet.sh   # km opción B: pares sinóptica→mapa (CPU, 2010–2024) y U-Net (GPU) → $SWP_RESULTS/km_unet
+sbatch -J km-unet-eval -p mit_normal_gpu --gres=gpu:1 -c 8 --mem=64G -t 00:20:00 -o logs/%x_%j.out \
+    --wrap 'source slurm/trained/_env.sh; python scripts/aia/km_unet_train.py --eval-only'   # métricas y QC sin re-entrenar
 for a in insitu th km ca chm vote all; do MODELS="ridge" bash slurm/trained/submit_pipeline.sh configs/trained_x3_$a.yaml; done
 python scripts/trained/compare_runs.py --ref configs/trained_x3_insitu.yaml:ridge --leads 36-72 \
     --cand configs/trained_x3_{th,km,ca,chm,vote,all}.yaml:ridge

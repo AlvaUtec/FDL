@@ -58,7 +58,7 @@ def predict_all(net, X, device, bs=64):
         for k in range(0, len(X), bs):
             x = torch.from_numpy(X[k:k + bs].astype(np.float32)).to(device)
             out.append(torch.sigmoid(net(x))[:, 0].float().cpu().numpy())
-    return np.concatenate(out)
+    return np.concatenate(out) * U.DISK          # no loss is applied off the disk: its output is meaningless
 
 
 def evaluate(P, Y, T, thr=0.5):
@@ -85,6 +85,7 @@ def main():
     ap.add_argument("--depth", type=int, default=4)
     ap.add_argument("--limit", type=int, default=0, help="subsample each split (test runs)")
     ap.add_argument("--max-minutes", type=float, default=140, help="stop training after this and evaluate the best epoch")
+    ap.add_argument("--eval-only", action="store_true", help="load <out>/unet.pt, skip training, redo metrics and QC")
     a = ap.parse_args()
     span = lambda s: list(range(int(s.split("-")[0]), int(s.split("-")[1]) + 1))  # noqa: E731
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -102,11 +103,16 @@ def main():
     Xtr, Ytr = torch.from_numpy(tr[0]), torch.from_numpy(tr[1])
     a.out.mkdir(parents=True, exist_ok=True)
     best, best_iou, hist = None, -1.0, []
+    if a.eval_only:
+        best = torch.load(a.out / "unet.pt", map_location=device)
+        prev = json.load(open(str(a.out / "unet.pt") + ".json"))
+        best_iou, hist, a.epochs = prev["best_val_iou"], prev["history"], prev["epochs"]
+        print(f"--eval-only: loaded {a.out / 'unet.pt'} (best val IoU {best_iou:.4f})", flush=True)
     t_start = time.time()
     if device == "cpu" and a.epochs > 5:
         print("WARNING: no GPU visible to torch; training on CPU will be slow", flush=True)
     rng = np.random.default_rng(0)
-    for ep in range(a.epochs):
+    for ep in range(0 if a.eval_only else a.epochs):
         net.train()
         t0, tot, nb = time.time(), 0.0, 0
         for idx in np.array_split(rng.permutation(len(Xtr)), max(1, len(Xtr) // a.batch)):
@@ -170,6 +176,8 @@ def main():
             fig, ax = plt.subplots(1, 2, figsize=(9, 4.6), dpi=100)
             ax[0].imshow(np.where(x[2] > 0, x[0].astype(float), np.nan), origin="lower", cmap="gray", vmin=-0.8, vmax=0.6)
             ax[0].contour(y.astype(float), levels=[0.5], colors="cyan", linewidths=0.8)
+            for q in ax:
+                q.contour(U.R_GRID, levels=[1.0], colors="0.5", linewidths=0.6)   # limb
             ax[0].set_title(f"{t} 193 A, reference (cyan)", fontsize=9)
             ax[1].imshow(np.where(x[2] > 0, x[0].astype(float), np.nan), origin="lower", cmap="gray", vmin=-0.8, vmax=0.6)
             ax[1].contour((p >= 0.5).astype(float), levels=[0.5], colors="red", linewidths=0.8)

@@ -16,6 +16,7 @@ N = 200
 R = 100.0
 _C = (np.arange(N) - (N - 1) / 2) / R
 R_GRID = np.hypot(_C[None, :], _C[:, None]).astype(np.float32)   # r (R_sun) of each grid cell
+DISK = (R_GRID < 1.0).astype(np.float32)                          # 1 on the disk, 0 off it
 
 
 def _centre(hdr):
@@ -113,5 +114,5 @@ def predict(net, I193, I211, hdr, threshold=0.5):
     x = torch.from_numpy(inputs(I193, I211, hdr))[None]
     with torch.no_grad():
         p = torch.sigmoid(net(x))[0, 0].numpy()
-    p = np.where(R_GRID < 1.0, p, 0.0)
+    p = p * DISK                                    # the net is not trained off the disk
     return p >= threshold, p

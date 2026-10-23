@@ -24,7 +24,8 @@ chm    CHIMERA (Garton et al. 2018) with the candidate thresholds of CHIMERApy /
        DN/s without limb correction or median normalisation, as the original. A first version fitted
        the histogram valleys itself (the paper gives no coefficients); on real data it almost never
        found a valley, so it was replaced by the published constants.
-vote   pixels flagged by at least 2 of kmunet, ca, chm (both if only two are available), our own design.
+vote   pixels flagged by at least 2 of kmunet, ca, chm, our own design; features.process_target only
+       builds it when all three exist, so its definition does not depend on the hour.
        vote_unc = (area flagged by >= 1 - area flagged by all) / vote area: boundary uncertainty, after
        the method-agreement maps of Reiss et al. 2021 (ApJ 913, 28) and Linker et al. 2021 (ApJ 918, 21).
 These are re-implementations of the published ideas on 1024^2 synoptic data, not the original codes.

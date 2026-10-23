@@ -15,9 +15,9 @@ import numpy as np
 import pandas as pd
 
 BASE = ["frac", "frac_low", "frac_cm15"] + [f"lon{a:+d}" for a in range(-60, 60, 10)] + \
-       ["lat_cm30", "largest", "dark"]
+       ["lat_cm30", "largest", "dark", "unc"]   # unc: ca_unc and vote_unc stay with their own extractor
 MAG = ["br_mean", "imbalance"]
-GLOBAL = ["logI193_mean", "bright_cm30", "ca_unc", "vote_unc"]
+GLOBAL = ["logI193_mean", "bright_cm30"]          # extractor-independent, in every arm
 # Absolute on-disk brightness (degradation-corrected). Off by default: the AIA response table (V10,
 # also the latest VER_NUM in JSOC aia.response, checked 2026-10-19) has a flat last epoch from
 # 2020-06-01 (EFFA_P1 ~ 0), so after 2020 these features mix instrument degradation with solar
@@ -71,6 +71,12 @@ def build_features(t0_ns, acfg, data_root):
         if not feats:
             continue
         g = df[np.isfinite(df[key].to_numpy(float))]
+        if gname.startswith("vote") and "has171" in g:
+            # vote = 2 of {kmunet, ca, chm}: only targets with all three (171 at 11:40 / 23:40). Files
+            # extracted before 22 Oct 2026 also hold a 2-of-2 vote at 05:40 / 17:40: never use it, so the
+            # definition does not change with the hour of the issue time (like chm, the 06 / 18 UT issues
+            # take the target 6 h earlier).
+            g = g[g.has171.to_numpy(float) == 1]
         times = g._t.to_numpy()
         F = g[feats].to_numpy(np.float32)
         info[f"n_{gname}"] = int(len(g))

@@ -10,7 +10,8 @@ process_target({193: path, 211: path, 171: path or None, "hmi": path or None}) -
   <ex>_dark            mean log10 intensity (193) inside the CH
   <ex>_br_mean, <ex>_br_abs, <ex>_imbalance   with a magnetogram: signed / unsigned mean B_r, |sum|/sum|.|
   ca_unc               CATCH-like boundary uncertainty (relative area spread)
-  vote_unc             disagreement of kmunet / ca / chm at the boundary (extractors.vote_unc)
+  vote_unc             disagreement of kmunet / ca / chm at the boundary (extractors.vote_unc); vote and
+                       vote_unc only when all three exist (171 at 11:40 / 23:40), NaN otherwise
 plus global: logI193_mean, bright_cm30 (active-region proxy), logmed<ch> = log10 of the
 degradation-corrected on-disk median in DN/s (solar-activity level; NaN without correction table), quality,
 hmi_dt_h = age of the magnetogram used (h; the 05:40/17:40 targets use the 23:40/11:40 one, rotated
@@ -115,8 +116,9 @@ def process_target(paths, with_masks=False, degr_table=None):
     masks["chm"] = (E.chimera_like(dns171, dns(d193, h193, geo), dns(d211, h211, geo), geo, br,
                                    float(h193.get("CDELT1", 2.4))) if I171 is not None else None)
     trio = [masks["kmunet"], masks["ca"], masks["chm"]]
-    masks["vote"] = E.vote(trio)
-    out["vote_unc"] = E.vote_unc(trio)
+    full = all(m is not None for m in trio)            # same definition at every hour: needs all three
+    masks["vote"] = E.vote(trio) if full else None
+    out["vote_unc"] = E.vote_unc(trio) if full else np.nan
     for ex, m in masks.items():
         for k, v in mask_features(m, I193, geo, br).items():
             out[f"{ex}_{k}"] = v

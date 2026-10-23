@@ -28,7 +28,7 @@ aia:                               # coronal-hole features (src/swp/features/aia
   availability_min: 18             # T_OBS <= t0 - 18 min: live NRT latency ~16 min; images taken at HH:40
   max_age_h: 14                    # 171 and HMI exist at 2 target times per day
   magnetic: true                   # HMI-based features (mean B_r, flux imbalance) inside each mask
-  global: true                     # disk brightness, active-region proxy, CATCH-like boundary uncertainty
+  global: true                     # disk brightness, active-region proxy (ca_unc / vote_unc go with ca / vote)
   drop_bad_quality: true
 
 timse_weight:                      # loss weights = official TIMSE on 90-day blocks

@@ -73,7 +73,8 @@ def _no_kmunet(monkeypatch, tmp_path_factory):
 def test_extractors_find_ch_and_reject_filament(tmp_path):
     f = process_target(_scene(tmp_path, "2015-03-01T11:40:05Z"))
     expected = np.deg2rad(18) ** 2 / (2 * np.pi)
-    for ex in ("ca", "chm", "vote"):                       # magnetic check removes the filament
+    assert np.isnan(f.get("vote_frac", np.nan))            # vote needs all three extractors
+    for ex in ("ca", "chm"):                               # magnetic check removes the filament
         assert abs(f[f"{ex}_frac_low"] - expected) / expected < 0.15, ex
         assert f[f"{ex}_lon-20"] < 0.1 * expected, ex
         assert f[f"{ex}_imbalance"] > 0.5, ex
@@ -97,7 +98,7 @@ def test_lagged_table_no_leak(tmp_path):
     assert info["coverage_lag0_chm"] == 1.0 and info["coverage_lag0_ca"] == 1.0
     ca = X[:, names.index("ca_frac_lag0d")]
     assert np.all(np.isfinite(ca))
-    assert "vote_unc_lag0d" in names
+    assert "ca_unc_lag0d" in names and "logI193_mean_lag0d" in names
     # 06 and 18 UT issues: only 193/211 targets 20 min before; CHIMERA falls back to the 6 h older one
     chm_ok = np.isfinite(X[:, names.index("chm_frac_lag0d")])
     assert chm_ok.all()
@@ -238,3 +239,22 @@ def test_vote_unc_values():
     assert np.isclose(E.vote_unc([a, b, c]), (8 - 4) / 8)
     assert np.isclose(E.vote_unc([a, b, None]), 0.0)      # two methods that agree exactly
     assert np.isnan(E.vote_unc([a, None, None]))
+
+
+def test_vote_only_from_full_targets_and_unc_in_own_group(tmp_path):
+    """vote (and vote_unc) are taken only from targets with all three extractors, even when an older
+    file holds a 2-of-2 vote at 05:40; ca_unc / vote_unc belong to their extractor's arm."""
+    t = pd.to_datetime(["2015-03-01 23:40", "2015-03-02 05:40"], utc=True)
+    df = pd.DataFrame({"target_utc": ["2015-03-01T23:40", "2015-03-02T05:40"], "error": "", "quality": 0.0,
+                       "t_obs": t, "has171": [1.0, 0.0], "logI193_mean": [0.0, 0.0], "bright_cm30": [0.1, 0.1],
+                       "th_frac": [0.01, 0.02], "ca_frac": [0.03, 0.04], "ca_unc": [0.2, 0.3],
+                       "vote_frac": [0.05, 0.99], "vote_unc": [0.5, 0.9]})
+    (tmp_path / "feat").mkdir()
+    df.to_parquet(tmp_path / "feat" / "ch_2015.parquet")
+    t0 = pd.DatetimeIndex(["2015-03-02 06:00"], tz="UTC").as_unit("ns")
+    cfg = {"lags_days": [0], "dir": "feat", "extractors": ["th", "vote"]}
+    X, names, _ = aia.build_features(t0.asi8, cfg, tmp_path)
+    assert X[0, names.index("vote_frac_lag0d")] == pytest.approx(0.05)      # 23:40, not the 05:40 one
+    assert X[0, names.index("vote_unc_lag0d")] == pytest.approx(0.5)
+    assert X[0, names.index("th_frac_lag0d")] == pytest.approx(0.02)        # th: the latest target
+    assert "ca_unc_lag0d" not in names                                       # not in the th / vote arms

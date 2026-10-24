@@ -150,6 +150,11 @@ def build(frame, cfg):
         from . import aia
         Xa, na, extra["aia"] = aia.build_features(t0.asi8, cfg["aia"], DATA)
         X, names = np.concatenate([X, Xa], axis=1), names + na
+    if cfg.get("solar_cycle"):                     # optional solar-cycle phase (monthly SSN / F10.7, trailing)
+        from ..paths import DATA
+        from . import solar_cycle
+        Xc, nc, extra["solar_cycle"] = solar_cycle.build_features(t0.asi8, cfg["solar_cycle"], DATA)
+        X, names = np.concatenate([X, Xc], axis=1), names + nc
     meta = {"feature_names": names, "channels": CHANNELS, "frame_start": str(frame.index[0]),
             "n_hours": T, "horizon_h": H, "availability_lag_h": lag,
             "split_codes": SPLIT_CODES, "config": cfg, **extra}

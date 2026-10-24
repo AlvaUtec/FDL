@@ -300,3 +300,21 @@ def test_cm_timeline_alignment(tmp_path):
     assert v["kmunet_cmt+0.0d"] == pytest.approx(0.01)                   # CM slice / 30 deg
     assert v["kmunet_cmt+1.5d"] == pytest.approx(0.05)                   # L = -20 deg -> band [-20, -10)
     assert np.isnan(v["kmunet_cmt+5.0d"])                                # beyond 60 deg east
+
+
+def test_solar_cycle_features_use_only_past_months():
+    """Trailing means of complete months published before t0 (month end + 7 d); trend sign."""
+    from swp.features import solar_cycle as SC
+    months = pd.period_range("2019-01", "2021-12", freq="M").astype(str)
+    v = np.arange(len(months), dtype=float)                          # rising index: 0, 1, 2, ...
+    df = pd.DataFrame({"month": months, "ssn": v, "f107": 100 + v})
+    df["end"] = pd.to_datetime(df.month + "-01", utc=True) + pd.offsets.MonthBegin(1)
+    t0 = pd.DatetimeIndex(["2021-01-05 00:00", "2021-01-09 00:00"], tz="UTC").as_unit("ns")
+    X, names, _ = SC.build_features(t0.asi8, {"publish_lag_days": 7}, None, monthly=df)
+    f = {n: X[:, i] for i, n in enumerate(names)}
+    # 2021-01-05: December 2020 (index 23) not yet published (ends 2021-01-01 + 7 d) -> last = Nov (22)
+    assert f["ssn_mean_3m"][0] == pytest.approx((20 + 21 + 22) / 3)
+    assert f["ssn_mean_3m"][1] == pytest.approx((21 + 22 + 23) / 3)          # December available now
+    assert f["ssn_mean_13m"][1] == pytest.approx(np.mean(np.arange(11, 24)))
+    assert f["ssn_trend_12m"][1] == pytest.approx(6.0)                          # rising: +6 per half-year
+    assert f["f107_mean_3m"][1] == pytest.approx(100 + (21 + 22 + 23) / 3)

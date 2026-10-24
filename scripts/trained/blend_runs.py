@@ -10,7 +10,7 @@ blend is then compared on the test blocks with the paired protocol (F1) against 
         --b configs/trained_x3_kmunet.yaml:ridge [--bands 1-24,25-48,49-72] [--leads 36-72]
 
 Targets, issue times and splits come from A's dataset (the runs share val / test / holdout dates).
-The holdout is never touched. Appends the test comparisons to $SWP_RESULTS/comparisons.csv.
+The holdout is only scored with --holdout (the one-time check of a candidate chosen beforehand). Appends the test comparisons to $SWP_RESULTS/comparisons.csv.
 Note: B's Ridge alpha was also chosen on this validation split (mild reuse, same for every w).
 """
 import argparse
@@ -59,6 +59,9 @@ def main():
     ap.add_argument("--leads", default=None, help="also report the test comparison on these leads, e.g. 36-72")
     ap.add_argument("--block-days", type=int, default=90)
     ap.add_argument("--n-boot", type=int, default=5000)
+    ap.add_argument("--holdout", action="store_true",
+                    help="also score the holdout split (2025-07 ->) with the SAME validation weights: the one-time "
+                         "check of a pre-chosen candidate (F5). Never use it to choose between candidates.")
     a = ap.parse_args()
 
     acfg, amodel, aname = spec(a.a)
@@ -70,7 +73,6 @@ def main():
     split = np.asarray(ds["split"])
     cad = np.isin(t0.hour, acfg["evaluate"]["issue_hours_utc"])
     val = cad & (split == D.SPLIT_CODES["val"])
-    test = cad & (split == D.SPLIT_CODES["test"])
     A = load_preds(acfg, amodel, H).reindex(t0).to_numpy(np.float64)
     B = load_preds(bcfg, bmodel, H).reindex(t0).to_numpy(np.float64)
     both = np.isfinite(A) & np.isfinite(B)
@@ -92,21 +94,32 @@ def main():
     name = f"blend[{amodel}|{bname}]"
 
     out = []
-    for leads in [None] + ([a.leads] if a.leads else []):
-        sl = slice(0, H) if leads is None else slice(int(leads.split("-")[0]) - 1, int(leads.split("-")[1]))
-        P = {aname: A[:, sl], bname: B[:, sl], name: blend[:, sl]}
-        tab = block_table(Y[:, sl], P, t0, rows=test, block_days=a.block_days)
-        for cand, ref in ((name, aname), (name, bname), (bname, aname)):
-            res = paired(tab, cand, ref, n_boot=a.n_boot)
-            out.append({"compared_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"), "split": "test",
-                        "block_days": a.block_days, "leads": leads or f"1-{H}", **res, "verdict": verdict(res),
-                        "weights": " ".join(f"{lo}-{hi}:{W[lo - 1]:.2f}" for lo, hi in bands)})
+    per_block = {}
+    splits = ["test"] + (["holdout"] if a.holdout else [])
+    for spl in splits:
+        rows = cad & (split == D.SPLIT_CODES[spl])
+        for leads in [None] + ([a.leads] if a.leads else []):
+            sl = slice(0, H) if leads is None else slice(int(leads.split("-")[0]) - 1, int(leads.split("-")[1]))
+            P = {aname: A[:, sl], bname: B[:, sl], name: blend[:, sl]}
+            tab = block_table(Y[:, sl], P, t0, rows=rows, block_days=a.block_days)
+            if spl == "holdout" and leads is None:
+                per_block[spl] = tab
+            for cand, ref in ((name, aname), (name, bname), (bname, aname)):
+                res = paired(tab, cand, ref, n_boot=a.n_boot)
+                out.append({"compared_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"), "split": spl,
+                            "block_days": a.block_days, "leads": leads or f"1-{H}", **res, "verdict": verdict(res),
+                            "weights": " ".join(f"{lo}-{hi}:{W[lo - 1]:.2f}" for lo, hi in bands)})
     df = pd.DataFrame(out)
-    cols = ["leads", "cand", "ref", "n_blocks", "TIMSE_cand", "TIMSE_ref", "mean_rel", "ci_lo", "ci_hi",
+    cols = ["split", "leads", "cand", "ref", "n_blocks", "TIMSE_cand", "TIMSE_ref", "mean_rel", "ci_lo", "ci_hi",
             "frac_blocks_better", "sign_test_p", "verdict"]
     pd.set_option("display.width", 250)
-    print("\ntest (paired, 90-day blocks):")
+    print("\npaired comparison, 90-day blocks (weights from validation):")
     print(df[cols].round(4).to_string(index=False))
+    if "holdout" in per_block:
+        t = per_block["holdout"].pivot_table(index=["block", "block_start"], columns="model", values="TIMSE")
+        t["blend_vs_A"] = t[name] / t[aname] - 1
+        print("\nholdout, block by block (few blocks: read the direction, not the p-value):")
+        print(t.round(3).to_string())
     f = RESULTS / "comparisons.csv"
     df.to_csv(f, mode="a", header=not f.exists(), index=False)
     print("appended ->", f)

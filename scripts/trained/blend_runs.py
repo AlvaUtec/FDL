@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Blend two runs' forecasts, w * A + (1 - w) * B, with w chosen on the validation split (Exp X3, 24 Oct).
+"""Blend two (or three, --c) runs' forecasts, w * A + (1 - w) * B [+ C], with the weights chosen on the
+validation split (Exp X3, 24 Oct; three members 24 Oct evening).
 
 A is the reference (e.g. the v4 in-situ ensemble trained from 2000), B the candidate (e.g. the
 2010-2016 Ridge with coronal-hole features). The weight is picked by TIMSE_90d on validation
@@ -54,6 +55,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--a", required=True, help="reference config.yaml:model")
     ap.add_argument("--b", required=True, help="candidate config.yaml:model")
+    ap.add_argument("--c", default=None, help="optional third member config.yaml:model (weights on the simplex)")
     ap.add_argument("--grid", type=float, default=0.05, help="step of the weight grid on [0, 1]")
     ap.add_argument("--bands", default="1-24,25-48,49-72", help="lead bands with their own weight ('' = one weight)")
     ap.add_argument("--leads", default=None, help="also report the test comparison on these leads, e.g. 36-72")
@@ -65,7 +67,8 @@ def main():
     a = ap.parse_args()
 
     acfg, amodel, aname = spec(a.a)
-    bcfg, bmodel, bname = spec(a.b)
+    specs = [spec(x) for x in [a.a, a.b] + ([a.c] if a.c else [])]
+    names = [n for _, _, n in specs]
     ds, _ = D.load(run_dir(acfg) / "dataset")
     Y = np.asarray(ds["Y"], np.float64)
     H = Y.shape[1]
@@ -73,26 +76,37 @@ def main():
     split = np.asarray(ds["split"])
     cad = np.isin(t0.hour, acfg["evaluate"]["issue_hours_utc"])
     val = cad & (split == D.SPLIT_CODES["val"])
-    A = load_preds(acfg, amodel, H).reindex(t0).to_numpy(np.float64)
-    B = load_preds(bcfg, bmodel, H).reindex(t0).to_numpy(np.float64)
-    both = np.isfinite(A) & np.isfinite(B)
-    A, B = np.where(both, A, np.nan), np.where(both, B, np.nan)       # identical pairs for every blend
-    ws = np.round(np.arange(0, 1 + 1e-9, a.grid), 4)
+    M = [load_preds(c, m, H).reindex(t0).to_numpy(np.float64) for c, m, _ in specs]
+    ok = np.logical_and.reduce([np.isfinite(x) for x in M])
+    M = [np.where(ok, x, np.nan) for x in M]                          # identical pairs for every blend
+    g = np.round(np.arange(0, 1 + 1e-9, a.grid), 4)
+    if len(M) == 2:
+        combos = [(w, round(1 - w, 4)) for w in g]
+    else:                                                             # weights on the simplex
+        combos = [(wa, wb, round(1 - wa - wb, 4)) for wa in g for wb in g if wa + wb <= 1 + 1e-9]
+    lab = lambda w: "w=" + "/".join(f"{x:.2f}" for x in w)            # noqa: E731
 
     bands = [(1, H)] if not a.bands else [tuple(map(int, s.split("-"))) for s in a.bands.split(",")]
-    W = np.zeros(H)
-    print(f"A = {aname}   B = {bname}   blend = w * A + (1 - w) * B, w chosen on validation")
+    Wb = np.zeros((len(M), H))
+    print("members: " + "   ".join(f"{k} = {n}" for k, n in zip("ABC", names)) +
+          "   blend = sum of w_k * member_k, weights chosen on validation (TIMSE_90d)")
+    Yv, tv = Y[val], t0[val]
+    Mv = [x[val] for x in M]
     for lo, hi in bands:
         sl = slice(lo - 1, hi)
-        P = {f"w={w:.2f}": w * A[:, sl] + (1 - w) * B[:, sl] for w in ws}
-        s = timse90(Y[:, sl], P, t0, val, a.block_days)
-        wbest = float(s.idxmin().split("=")[1])
-        W[sl] = wbest
-        print(f"  leads {lo:2d}-{hi:2d}: val TIMSE_90d  A {s['w=1.00']:8.1f}  B {s['w=0.00']:8.1f}  "
-              f"best w = {wbest:.2f} -> {s.min():8.1f}")
-    blend = W[None, :] * A + (1 - W[None, :]) * B
-    name = f"blend[{amodel}|{bname}]"
-
+        scores = {}
+        for i in range(0, len(combos), 40):                            # chunks keep memory small
+            P = {lab(w): sum(wk * x[:, sl] for wk, x in zip(w, Mv)) for w in combos[i:i + 40]}
+            scores.update(timse90(Yv[:, sl], P, tv, None, a.block_days).to_dict())
+        best = min(scores, key=scores.get)
+        w = [float(x) for x in best[2:].split("/")]
+        Wb[:, sl] = np.array(w)[:, None]
+        single = "  ".join(f"{k} {scores[lab(tuple(1.0 if j == i else 0.0 for j in range(len(M))))]:8.1f}"
+                           for i, k in enumerate("ABC"[:len(M)]))
+        print(f"  leads {lo:2d}-{hi:2d}: val TIMSE_90d  {single}  best w = {'/'.join(f'{x:.2f}' for x in w)} -> "
+              f"{scores[best]:8.1f}")
+    blend = sum(Wb[k][None, :] * M[k] for k in range(len(M)))
+    name = "blend[" + "|".join([amodel] + names[1:]) + "]"
     out = []
     per_block = {}
     splits = ["test"] + (["holdout"] if a.holdout else [])
@@ -100,15 +114,18 @@ def main():
         rows = cad & (split == D.SPLIT_CODES[spl])
         for leads in [None] + ([a.leads] if a.leads else []):
             sl = slice(0, H) if leads is None else slice(int(leads.split("-")[0]) - 1, int(leads.split("-")[1]))
-            P = {aname: A[:, sl], bname: B[:, sl], name: blend[:, sl]}
+            P = {n: x[:, sl] for n, x in zip(names, M)}
+            P[name] = blend[:, sl]
             tab = block_table(Y[:, sl], P, t0, rows=rows, block_days=a.block_days)
             if spl == "holdout" and leads is None:
                 per_block[spl] = tab
-            for cand, ref in ((name, aname), (name, bname), (bname, aname)):
+            pairs = [(name, n) for n in names] + [(n, aname) for n in names[1:]]
+            for cand, ref in pairs:
                 res = paired(tab, cand, ref, n_boot=a.n_boot)
                 out.append({"compared_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"), "split": spl,
                             "block_days": a.block_days, "leads": leads or f"1-{H}", **res, "verdict": verdict(res),
-                            "weights": " ".join(f"{lo}-{hi}:{W[lo - 1]:.2f}" for lo, hi in bands)})
+                            "weights": " ".join(f"{lo}-{hi}:" + "/".join(f"{Wb[k][lo - 1]:.2f}" for k in range(len(M)))
+                                                for lo, hi in bands)})
     df = pd.DataFrame(out)
     cols = ["split", "leads", "cand", "ref", "n_blocks", "TIMSE_cand", "TIMSE_ref", "mean_rel", "ci_lo", "ci_hi",
             "frac_blocks_better", "sign_test_p", "verdict"]

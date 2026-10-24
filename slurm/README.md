@@ -83,6 +83,8 @@ python scripts/trained/compare_runs.py --ref configs/trained_x3_insitu.yaml:ridg
 sbatch -p mit_normal,mit_preemptable --requeue -c 16 --mem=48G -t 01:00:00 -J x3a -o logs/%x_%j.out \
     --wrap 'bash slurm/trained/run_inline.sh "build train predict evaluate" configs/trained_x3a_kmunet.yaml configs/trained_x3a_vote.yaml'
 python scripts/trained/compare_runs.py --ref configs/trained_v4_insitu.yaml:ridge --cand configs/trained_x3a_{kmunet,vote}.yaml:ridge
+python scripts/trained/blend_runs.py --a configs/trained_v4_insitu.yaml:ensemble --b configs/trained_x3_kmunet.yaml:ridge --leads 36-72   # mezcla v4 + imágenes
+# X3d-A: área de agujeros por tiempo de paso por el meridiano central (configs trained_x3d_{kmunet,vote}_{cmt,both}.yaml)
 ```
 Extractores (`src/swp/aia/extractors.py`): `th` umbral fijo, `kmunet` U-Net que reproduce los mapas de
 Inceoglu 2022 (entrenada con Collin et al. 2024; reemplazó al k-means `km` el 22 oct), `ca` umbral por

@@ -56,8 +56,66 @@ def groups(cols, extractors, magnetic=True, glob=True, absolute=False):
     return out
 
 
+def _targets(df, ex, key=None):
+    """Rows usable for extractor ex (finite key column; vote only from targets with all three methods)."""
+    key = key or f"{ex}_frac"
+    g = df[np.isfinite(df[key].to_numpy(float))]
+    if ex.startswith("vote") and "has171" in g:
+        # vote = 2 of {kmunet, ca, chm}: only targets with all three (171 at 11:40 / 23:40). Files
+        # extracted before 22 Oct 2026 also hold a 2-of-2 vote at 05:40 / 17:40: never use it, so the
+        # definition does not change with the hour of the issue time (like chm, the 06 / 18 UT issues
+        # take the target 6 h earlier).
+        g = g[g.has171.to_numpy(float) == 1]
+    return g
+
+
+def cm_timeline(df, ex, t0, avail, max_age, offsets_days, omega=13.2, max_gap_h=6.0):
+    """Exp X3d-A: coronal-hole area aligned by the time it crosses the central meridian (CM).
+
+    A hole seen at heliographic longitude L (deg, east < 0) at time tau crosses the CM at
+    tau - L / omega (omega = 13.2 deg/day, synodic Carrington rate); its wind reaches the Earth some
+    2-5 days later (Vrsnak et al. 2007; Rotter et al. 2012). Instead of the same hole showing up in
+    different longitude columns at every lag, each hole appears once, at its CM-passage time:
+      offset k <= 0 (crossed already): CM-slice area (|lon| < 15 deg, |lat| < 30 deg) of the image taken
+                    closest before t0 + k (within max_gap_h), the best (face-on) measurement;
+      offset k > 0 (still east): area of the 10-deg longitude band where the hole is now, from the
+                    latest image, L = -omega (t0 + k - tau); NaN beyond 60 deg east (~4.5 d).
+    Values are area per degree of longitude (frac_cm15 / 30, lon band / 10), comparable across k.
+    Each lead's Ridge then picks the offsets that match its transit time (lead - k ~ 2-5 d)."""
+    day, hour = 86400 * 10**9, 3600 * 10**9
+    g = _targets(df, ex)
+    times = g._t.to_numpy()
+    out = np.full((len(t0), len(offsets_days)), np.nan, np.float32)
+    names = [f"{ex}_cmt{k:+.1f}d" for k in offsets_days]
+    if not len(times):
+        return out, names
+    cm = g[f"{ex}_frac_cm15"].to_numpy(np.float32) / 30.0
+    edges = np.arange(-60, 61, 10)
+    bands = np.stack([g[f"{ex}_lon{a:+d}"].to_numpy(np.float32) / 10.0 for a in edges[:-1]], axis=1)
+    cutoff = t0 - avail
+    i_last = np.searchsorted(times, cutoff, side="right") - 1          # latest image usable at t0
+    j_last = np.maximum(i_last, 0)
+    ok_last = (i_last >= 0) & ((cutoff - times[j_last]) <= max_age)
+    for c, k in enumerate(offsets_days):
+        if k <= 0:
+            q = np.minimum(t0 + int(round(k * day)), cutoff)
+            i = np.searchsorted(times, q, side="right") - 1
+            j = np.maximum(i, 0)
+            ok = (i >= 0) & ((q - times[j]) <= max_gap_h * hour)
+            out[:, c] = np.where(ok, cm[j], np.nan)
+        else:
+            dt = (t0 + int(round(k * day)) - times[j_last]) / day       # days from that image to CM passage
+            L = -omega * dt
+            b = np.floor((L - edges[0]) / 10).astype(int)
+            ok = ok_last & (b >= 0) & (b < len(edges) - 1)
+            out[:, c] = np.where(ok, bands[j_last, np.clip(b, 0, len(edges) - 2)], np.nan)
+    return out, names
+
+
 def build_features(t0_ns, acfg, data_root):
-    """t0_ns: int64 ns issue times. Returns (X (N, F) float32 with NaN where no image, names, info)."""
+    """t0_ns: int64 ns issue times. Returns (X (N, F) float32 with NaN where no image, names, info).
+    acfg.ch_lags (default true): per-extractor features at lags_days. acfg.cmt: {offsets_days, omega,
+    max_gap_h}: central-meridian timeline per extractor (cm_timeline, Exp X3d-A)."""
     exs = acfg.get("extractors", ["kmunet", "ca", "chm", "vote"])
     lags = acfg.get("lags_days", [0, 1, 2, 3, 4, 5, 6, 27])
     avail = int(acfg.get("availability_min", 18) * 60 * 10**9)
@@ -66,18 +124,15 @@ def build_features(t0_ns, acfg, data_root):
     df = load_table(Path(data_root) / acfg.get("dir", "ch_features"), acfg.get("drop_bad_quality", True))
     t0 = np.asarray(t0_ns, dtype=np.int64)
     cols, names, info = [], [], {"n_targets": int(len(df))}
+    ch_lags = acfg.get("ch_lags", True)
     for gname, key, feats in groups(df.columns, exs, acfg.get("magnetic", True), acfg.get("global", True),
                                     acfg.get("absolute_brightness", False)):
+        if gname != "global" and not ch_lags:
+            continue
         feats = [c for c in feats if df[c].notna().any()]       # e.g. logmed* without correction table
         if not feats:
             continue
-        g = df[np.isfinite(df[key].to_numpy(float))]
-        if gname.startswith("vote") and "has171" in g:
-            # vote = 2 of {kmunet, ca, chm}: only targets with all three (171 at 11:40 / 23:40). Files
-            # extracted before 22 Oct 2026 also hold a 2-of-2 vote at 05:40 / 17:40: never use it, so the
-            # definition does not change with the hour of the issue time (like chm, the 06 / 18 UT issues
-            # take the target 6 h earlier).
-            g = g[g.has171.to_numpy(float) == 1]
+        g = _targets(df, gname.split("_mag")[0] if gname != "global" else "global", key)
         times = g._t.to_numpy()
         F = g[feats].to_numpy(np.float32)
         info[f"n_{gname}"] = int(len(g))
@@ -90,6 +145,16 @@ def build_features(t0_ns, acfg, data_root):
             names += [f"{c}_lag{lag}d" for c in feats]
             if lag == lags[0]:
                 info[f"coverage_lag0_{gname}"] = float(ok.mean())
+    cmt = acfg.get("cmt")
+    if cmt:
+        offs = cmt.get("offsets_days", [x / 2 for x in range(-12, 10)])          # -6 ... +4.5 d
+        for ex in exs:
+            if f"{ex}_frac_cm15" not in df:
+                continue
+            Xc, nc = cm_timeline(df, ex, t0, avail, max_age, offs, cmt.get("omega", 13.2), cmt.get("max_gap_h", 6.0))
+            cols.append(Xc)
+            names += nc
+            info[f"coverage_cmt0_{ex}"] = float(np.isfinite(Xc[:, offs.index(0.0)]).mean()) if 0.0 in offs else np.nan
     X = np.concatenate(cols, axis=1).astype(np.float32)
     if acfg.get("availability_flag", False):
         # 1 where any image feature exists, 0 otherwise (before SDO, 2010-05). Lets a model train on the

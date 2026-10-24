@@ -275,3 +275,28 @@ def test_availability_flag(tmp_path):
     assert np.isnan(X[0, names.index("th_frac_lag0d")]) and info["frac_available"] == 0.5
     X2, names2, _ = aia.build_features(t0.asi8, {**cfg, "availability_flag": False}, tmp_path)
     assert "aia_available" not in names2 and X2.shape[1] == X.shape[1] - 1
+
+
+def test_cm_timeline_alignment(tmp_path):
+    """X3d-A: each hole appears at its central-meridian passage time: past offsets from the CM slice,
+    future ones from the longitude band where the hole is now (13.2 deg/day)."""
+    lon = {f"kmunet_lon{a:+d}": [0.0] for a in range(-60, 60, 10)}
+    lon["kmunet_lon-20"] = [0.5]                                  # 0.05 per degree, 20-10 deg east
+    df = pd.DataFrame({"target_utc": ["2015-03-01T23:40"], "error": "", "quality": 0.0,
+                       "t_obs": pd.to_datetime(["2015-03-01 23:40"], utc=True), "has171": [1.0],
+                       "logI193_mean": [0.0], "bright_cm30": [0.1], "kmunet_frac": [0.1],
+                       "kmunet_frac_cm15": [0.3], **lon})
+    (tmp_path / "feat").mkdir()
+    df.to_parquet(tmp_path / "feat" / "ch_2015.parquet")
+    t0 = pd.DatetimeIndex(["2015-03-02 00:00"], tz="UTC").as_unit("ns")
+    offs = [-1.0, 0.0, 1.5, 5.0]
+    cfg = {"lags_days": [0], "dir": "feat", "extractors": ["kmunet"], "ch_lags": False,
+           "cmt": {"offsets_days": offs}}
+    X, names, _ = aia.build_features(t0.asi8, cfg, tmp_path)
+    v = dict(zip(names, X[0]))
+    assert not any(n.startswith("kmunet_frac_lag") for n in names)     # ch_lags off: only the timeline
+    assert "logI193_mean_lag0d" in names                                 # global features stay
+    assert np.isnan(v["kmunet_cmt-1.0d"])                                # no image within 6 h of t0 - 1 d
+    assert v["kmunet_cmt+0.0d"] == pytest.approx(0.01)                   # CM slice / 30 deg
+    assert v["kmunet_cmt+1.5d"] == pytest.approx(0.05)                   # L = -20 deg -> band [-20, -10)
+    assert np.isnan(v["kmunet_cmt+5.0d"])                                # beyond 60 deg east

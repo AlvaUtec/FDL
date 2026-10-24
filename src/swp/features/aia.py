@@ -8,6 +8,7 @@ same target time or the latest earlier one, <= 7 h) and for the global features,
 HMI image only blanks the features that need it. Lags 0-6 d follow a coronal hole across the disk; 27 d is the same longitude
 one rotation earlier (recurrence without L1 history). availability_min = 18: the live NRT latency is
 ~16 min and the training images are taken at HH:40, 20 min before each issue time.
+availability_flag: true adds aia_available (1 if any image feature exists) for training from 2000 (X3a).
 """
 from pathlib import Path
 
@@ -89,4 +90,13 @@ def build_features(t0_ns, acfg, data_root):
             names += [f"{c}_lag{lag}d" for c in feats]
             if lag == lags[0]:
                 info[f"coverage_lag0_{gname}"] = float(ok.mean())
-    return np.concatenate(cols, axis=1).astype(np.float32), names, info
+    X = np.concatenate(cols, axis=1).astype(np.float32)
+    if acfg.get("availability_flag", False):
+        # 1 where any image feature exists, 0 otherwise (before SDO, 2010-05). Lets a model train on the
+        # full in-situ history (2000 ->) with the image features imputed where they are missing: the flag
+        # absorbs the offset of the imputed rows, so the image coefficients come from the SDO era (the
+        # missing-indicator method). Live it is always 1. Exp X3a.
+        flag = np.isfinite(X).any(axis=1).astype(np.float32)
+        X, names = np.concatenate([X, flag[:, None]], axis=1), names + ["aia_available"]
+        info["frac_available"] = float(flag.mean())
+    return X, names, info

@@ -79,6 +79,10 @@ sbatch -J km-unet-eval -p mit_normal_gpu --gres=gpu:1 -c 8 --mem=64G -t 00:20:00
 for a in insitu th kmunet ca chm vote all; do MODELS="ridge" bash slurm/trained/submit_pipeline.sh configs/trained_x3_$a.yaml; done
 python scripts/trained/compare_runs.py --ref configs/trained_x3_insitu.yaml:ridge --leads 36-72 \
     --cand configs/trained_x3_{th,kmunet,ca,chm,vote,all}.yaml:ridge
+# Con la cola congestionada: todas las etapas de varias configs en UN job (Ridge), p. ej. X3a (2000-2016 + imágenes):
+sbatch -p mit_normal,mit_preemptable --requeue -c 16 --mem=48G -t 01:00:00 -J x3a -o logs/%x_%j.out \
+    --wrap 'bash slurm/trained/run_inline.sh "build train predict evaluate" configs/trained_x3a_kmunet.yaml configs/trained_x3a_vote.yaml'
+python scripts/trained/compare_runs.py --ref configs/trained_v4_insitu.yaml:ridge --cand configs/trained_x3a_{kmunet,vote}.yaml:ridge
 ```
 Extractores (`src/swp/aia/extractors.py`): `th` umbral fijo, `kmunet` U-Net que reproduce los mapas de
 Inceoglu 2022 (entrenada con Collin et al. 2024; reemplazó al k-means `km` el 22 oct), `ca` umbral por

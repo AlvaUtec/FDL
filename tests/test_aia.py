@@ -258,3 +258,20 @@ def test_vote_only_from_full_targets_and_unc_in_own_group(tmp_path):
     assert X[0, names.index("vote_unc_lag0d")] == pytest.approx(0.5)
     assert X[0, names.index("th_frac_lag0d")] == pytest.approx(0.02)        # th: the latest target
     assert "ca_unc_lag0d" not in names                                       # not in the th / vote arms
+
+
+def test_availability_flag(tmp_path):
+    """X3a: aia_available = 1 where image features exist, 0 before the images (features NaN there)."""
+    t = pd.to_datetime(["2015-03-01 23:40"], utc=True)
+    df = pd.DataFrame({"target_utc": ["2015-03-01T23:40"], "error": "", "quality": 0.0, "t_obs": t,
+                       "has171": [1.0], "logI193_mean": [0.0], "bright_cm30": [0.1], "th_frac": [0.01]})
+    (tmp_path / "feat").mkdir()
+    df.to_parquet(tmp_path / "feat" / "ch_2015.parquet")
+    t0 = pd.DatetimeIndex(["2005-01-01 00:00", "2015-03-02 00:00"], tz="UTC").as_unit("ns")
+    cfg = {"lags_days": [0], "dir": "feat", "extractors": ["th"], "availability_flag": True}
+    X, names, info = aia.build_features(t0.asi8, cfg, tmp_path)
+    assert names[-1] == "aia_available"
+    assert list(X[:, -1]) == [0.0, 1.0]
+    assert np.isnan(X[0, names.index("th_frac_lag0d")]) and info["frac_available"] == 0.5
+    X2, names2, _ = aia.build_features(t0.asi8, {**cfg, "availability_flag": False}, tmp_path)
+    assert "aia_available" not in names2 and X2.shape[1] == X.shape[1] - 1

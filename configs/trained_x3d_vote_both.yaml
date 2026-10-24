@@ -35,7 +35,7 @@ aia:                               # coronal-hole features (src/swp/features/aia
   cmt:                             # Exp X3d-A: hole area by central-meridian passage time (cm_timeline)
     offsets_days: [-6.0, -5.5, -5.0, -4.5, -4.0, -3.5, -3.0, -2.5, -2.0, -1.5, -1.0, -0.5, 0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5]
     omega: 13.2                    # deg/day, synodic Carrington rate
-    max_gap_h: 6
+    max_gap_h: 13                  # vote exists only at 11:40 / 23:40 (needs 171): images 12 h apart
 
 timse_weight:                      # loss weights = official TIMSE on 90-day blocks
   thresholds: unique

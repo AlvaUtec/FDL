@@ -112,10 +112,56 @@ def cm_timeline(df, ex, t0, avail, max_age, offsets_days, omega=13.2, max_gap_h=
     return out, names
 
 
+def b0_deg(t_ns):
+    """Heliographic latitude of the Earth (deg, +-7.25: 0 in early June and December, +7.25 in early
+    September), from the day of year; enough to weight the hole latitude (Exp X3c)."""
+    doy = pd.DatetimeIndex(pd.to_datetime(np.asarray(t_ns, dtype=np.int64))).dayofyear.to_numpy()
+    return 7.25 * np.sin(2 * np.pi * (doy - 158) / 365.25)
+
+
+def cm_modified(df, ex, t0, avail, offsets_days, kind, max_gap_h=6.0, lat_sigma=15.0):
+    """Exp X3c (idea C): central-meridian area times a property of the hole, past offsets only (k <= 0,
+    the face-on CM slice of the image closest before t0 + k, as in cm_timeline).
+      lat   area x exp(-((lat_cm30 - B0) / lat_sigma)^2): holes centred near the Earth's heliographic
+            latitude feed the ecliptic (Hofmeister et al. 2018; polar extensions mostly do not);
+      absB  area x |br_mean| (G): the mean radial field in the hole ~ open flux of the slice (field
+            strength relates to peak speed, Hofmeister et al. 2018; needs HMI).
+    No hole in the slice -> 0 (not missing); missing property with a hole -> that image is skipped."""
+    day, hour = 86400 * 10**9, 3600 * 10**9
+    tag = {"lat": "cmL", "absB": "cmB"}[kind]
+    offs = [k for k in offsets_days if k <= 0]
+    names = [f"{ex}_{tag}{k:+.1f}d" for k in offs]
+    out = np.full((len(t0), len(offs)), np.nan, np.float32)
+    g = _targets(df, ex)
+    if not len(g):
+        return out, names
+    area = g[f"{ex}_frac_cm15"].to_numpy(np.float64) / 30.0
+    if kind == "lat":
+        lat = g[f"{ex}_lat_cm30"].to_numpy(np.float64)
+        mod = np.where(np.isfinite(lat), np.exp(-((lat - b0_deg(g._t.to_numpy())) / lat_sigma) ** 2), 0.0)
+    else:
+        col = f"{ex}_br_mean"
+        mod = np.abs(g[col].to_numpy(np.float64)) if col in g else np.full(len(g), np.nan)
+    v = np.where(area == 0, 0.0, area * mod)
+    keep = np.isfinite(v)
+    times, v = g._t.to_numpy()[keep], v[keep].astype(np.float32)
+    if not len(times):
+        return out, names
+    cutoff = t0 - avail
+    for c, k in enumerate(offs):
+        q = np.minimum(t0 + int(round(k * day)), cutoff)
+        i = np.searchsorted(times, q, side="right") - 1
+        j = np.maximum(i, 0)
+        ok = (i >= 0) & ((q - times[j]) <= max_gap_h * hour)
+        out[:, c] = np.where(ok, v[j], np.nan)
+    return out, names
+
+
 def build_features(t0_ns, acfg, data_root):
     """t0_ns: int64 ns issue times. Returns (X (N, F) float32 with NaN where no image, names, info).
     acfg.ch_lags (default true): per-extractor features at lags_days. acfg.cmt: {offsets_days, omega,
-    max_gap_h}: central-meridian timeline per extractor (cm_timeline, Exp X3d-A)."""
+    max_gap_h}: central-meridian timeline per extractor (cm_timeline, Exp X3d-A); cmt.modifiers
+    ([lat, absB], lat_sigma): area x hole property at CM passage (cm_modified, Exp X3c)."""
     exs = acfg.get("extractors", ["kmunet", "ca", "chm", "vote"])
     lags = acfg.get("lags_days", [0, 1, 2, 3, 4, 5, 6, 27])
     avail = int(acfg.get("availability_min", 18) * 60 * 10**9)
@@ -155,6 +201,12 @@ def build_features(t0_ns, acfg, data_root):
             cols.append(Xc)
             names += nc
             info[f"coverage_cmt0_{ex}"] = float(np.isfinite(Xc[:, offs.index(0.0)]).mean()) if 0.0 in offs else np.nan
+            for kind in cmt.get("modifiers", []):                       # Exp X3c (idea C)
+                Xm, nm = cm_modified(df, ex, t0, avail, offs, kind, cmt.get("max_gap_h", 6.0),
+                                     cmt.get("lat_sigma", 15.0))
+                cols.append(Xm)
+                names += nm
+                info[f"coverage_{kind}0_{ex}"] = float(np.isfinite(Xm[:, -1]).mean()) if Xm.shape[1] else np.nan
     X = np.concatenate(cols, axis=1).astype(np.float32)
     if acfg.get("availability_flag", False):
         # 1 where any image feature exists, 0 otherwise (before SDO, 2010-05). Lets a model train on the

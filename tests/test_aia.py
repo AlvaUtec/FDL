@@ -302,6 +302,34 @@ def test_cm_timeline_alignment(tmp_path):
     assert np.isnan(v["kmunet_cmt+5.0d"])                                # beyond 60 deg east
 
 
+def test_cm_modified_idea_c(tmp_path):
+    """X3c: CM area x latitude weight and x |B_r|, past offsets only; no hole -> 0; images without
+    a magnetogram are skipped for absB (the latest one with B within the gap is used)."""
+    t = pd.to_datetime(["2015-09-06 05:40", "2015-09-06 11:40", "2015-09-06 23:40"], utc=True)
+    df = pd.DataFrame({"target_utc": [str(x) for x in t], "error": "", "quality": 0.0, "t_obs": t,
+                       "has171": 1.0, "logI193_mean": 0.0, "bright_cm30": 0.1, "kmunet_frac": 0.1,
+                       "kmunet_frac_cm15": [0.3, 0.0, 0.3], "kmunet_lat_cm30": [7.25, np.nan, 22.25],
+                       "kmunet_br_mean": [-4.0, np.nan, np.nan],
+                       **{f"kmunet_lon{a:+d}": 0.0 for a in range(-60, 60, 10)}})
+    (tmp_path / "feat").mkdir()
+    df.to_parquet(tmp_path / "feat" / "ch_2015.parquet")
+    t0 = pd.DatetimeIndex(["2015-09-06 06:00", "2015-09-06 12:00", "2015-09-07 00:00"], tz="UTC").as_unit("ns")
+    cfg = {"lags_days": [0], "dir": "feat", "extractors": ["kmunet"], "ch_lags": False, "magnetic": False,
+           "cmt": {"offsets_days": [-0.5, 0.0, 1.0], "modifiers": ["lat", "absB"], "lat_sigma": 15.0,
+                   "max_gap_h": 13}}
+    X, names, _ = aia.build_features(t0.asi8, cfg, tmp_path)
+    v0, v1, v2 = (dict(zip(names, x)) for x in X)
+    assert "kmunet_cmL+1.0d" not in names and "kmunet_cmB+1.0d" not in names      # past offsets only
+    assert abs(aia.b0_deg(t[:1].as_unit("ns").asi8)[0] - 7.25) < 0.05                             # early September
+    assert v0["kmunet_cmL+0.0d"] == pytest.approx(0.01)                   # 05:40: hole at B0 -> weight 1
+    assert v0["kmunet_cmB+0.0d"] == pytest.approx(0.04)                   # 0.01 x |-4 G|
+    assert np.isnan(v0["kmunet_cmL-0.5d"])                                # no image before t0 - 12 h
+    assert v1["kmunet_cmL+0.0d"] == pytest.approx(0.0)                    # 11:40: no hole in the slice -> 0
+    assert v1["kmunet_cmB+0.0d"] == pytest.approx(0.0)                    # no hole: 0 even without HMI
+    assert v2["kmunet_cmL+0.0d"] == pytest.approx(0.01 * np.exp(-1), rel=1e-3)   # 15 deg from B0
+    assert v2["kmunet_cmB+0.0d"] == pytest.approx(0.0)                    # 23:40 has no B -> 11:40 (no hole)
+
+
 def test_solar_cycle_features_use_only_past_months():
     """Trailing means of complete months published before t0 (month end + 7 d); trend sign."""
     from swp.features import solar_cycle as SC

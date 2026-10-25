@@ -89,6 +89,38 @@ def assign_splits(t0, splits_cfg, horizon_h):
     return split
 
 
+def compression_features(frame, a):
+    """Exp X3h ("si los vientos solares empujan"): a fast stream compresses the slow wind ahead of it
+    (stream interaction region, SIR), so at L1 the density, the field and the total perpendicular
+    pressure rise hours before the speed does (Jian et al. 2006 identify SIRs by the peak of
+    Pt = B^2 / 2 mu0 + N k T). Features at the last usable row a (3 h means, NaN-aware):
+      log10 Pt, log10 Pdyn (= m_p N V^2) and their rise over the last 6 / 12 / 24 h; log10 Pt over its
+      7-day mean; rise of log10 N and of Bt over 6 / 12 / 24 h; and the product of the positive
+      12 h rises of log10 N and Bt (both up together = compression)."""
+    N = frame["N"].to_numpy(np.float64)
+    V = frame["V"].to_numpy(np.float64)
+    T = frame["T"].to_numpy(np.float64)
+    B = frame["Bt"].to_numpy(np.float64)
+    pt = B ** 2 * 3.979e-4 + N * T * 1.381e-8          # nPa: B[nT]^2 / (2 mu0) + N[cm^-3] k T[K]
+    pdyn = 1.6726e-6 * N * V ** 2                       # nPa: m_p N V[km/s]^2
+    lg = lambda x: np.log10(np.clip(x, 1e-3, None))     # noqa: E731
+    out = []
+    W = {"lpt": _Win(lg(pt)), "lpd": _Win(lg(pdyn)), "lN": _Win(lg(N)), "B": _Win(B)}
+    m3 = {k: w.mean(a, 3) for k, w in W.items()}
+    for k, lab in (("lpt", "logPt"), ("lpd", "logPdyn")):
+        out.append((m3[k], f"{lab}_3h"))
+        for h in (6, 12, 24):
+            out.append((m3[k] - W[k].mean(a - h, 3), f"{lab}_rise{h}h"))
+    out.append((m3["lpt"] - W["lpt"].mean(a, 168), "logPt_vs_7d"))
+    for k, lab in (("lN", "logN"), ("B", "Bt")):
+        for h in (6, 12, 24):
+            out.append((m3[k] - W[k].mean(a - h, 3), f"{lab}_rise{h}h"))
+    dn = m3["lN"] - W["lN"].mean(a - 12, 3)
+    db = m3["B"] - W["B"].mean(a - 12, 3)
+    out.append((np.clip(dn, 0, None) * np.clip(db, 0, None), "compress_12h"))
+    return [(np.asarray(x, np.float32), n) for x, n in out]
+
+
 def build(frame, cfg):
     dcfg = cfg["dataset"]
     H, lag, every = dcfg["horizon_h"], dcfg["availability_lag_h"], dcfg["issue_every_h"]
@@ -130,6 +162,9 @@ def build(frame, cfg):
     add(np.clip(a - vlast[a], 0, 999).astype(np.float32), "V_age_h")
     doy = frame.index[pos].dayofyear.to_numpy()
     add(np.sin(2 * np.pi * doy / 365.25), "doy_sin"); add(np.cos(2 * np.pi * doy / 365.25), "doy_cos")
+    if dcfg.get("compression", False):               # Exp X3h: "si los vientos solares empujan"
+        for x, name in compression_features(frame, a):
+            add(x, name)
 
     X = np.stack(cols, axis=1)
     Y = v[pos[:, None] + np.arange(1, H + 1)[None, :]]

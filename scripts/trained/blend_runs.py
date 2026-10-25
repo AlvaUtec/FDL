@@ -56,6 +56,12 @@ def main():
     ap.add_argument("--a", required=True, help="reference config.yaml:model")
     ap.add_argument("--b", required=True, help="candidate config.yaml:model")
     ap.add_argument("--c", default=None, help="optional third member config.yaml:model (weights on the simplex)")
+    ap.add_argument("--calib", action="store_true",
+                    help="Exp X6-lite: also an affine calibration of the blend per lead band, y' = y + a + (b - 1)(y - 400), "
+                         "a and b chosen on validation by TIMSE_90d (the blend weights come first)")
+    ap.add_argument("--alt-pair", action="append", default=[],
+                    help="'cfgA.yaml:model,cfgB.yaml:model': another two-member blend with its own validation weights "
+                         "(on the main run's validation rows), compared with the main blend, e.g. the old candidate (X9)")
     ap.add_argument("--alt", action="append", default=[],
                     help="config.yaml:model of another candidate B': the blend A + B' (its own validation weights) "
                          "is compared with the main blend on test (repeatable), e.g. the current candidate")
@@ -114,16 +120,46 @@ def main():
 
     alts = [spec(x) for x in a.alt]
     Malt = [load_preds(c, m, H).reindex(t0).to_numpy(np.float64) for c, m, _ in alts]
+    pairs_alt = [[spec(x) for x in s.split(",")] for s in a.alt_pair]
+    Mpair = [[load_preds(c, m, H).reindex(t0).to_numpy(np.float64) for c, m, _ in pr] for pr in pairs_alt]
+    for mp in Mpair:
+        ok = ok & np.isfinite(mp[0]) & np.isfinite(mp[1])
     ok = ok & np.logical_and.reduce([np.isfinite(x) for x in Malt]) if Malt else ok
     M = [np.where(ok, x, np.nan) for x in M]                          # identical pairs for every blend
     Malt = [np.where(ok, x, np.nan) for x in Malt]
+    Mpair = [[np.where(ok, x, np.nan) for x in mp] for mp in Mpair]
     Wb = fit_weights(M, names)
     blend = sum(Wb[k][None, :] * M[k] for k in range(len(M)))
     name = "blend[" + "|".join([amodel] + names[1:]) + "]"
+    if a.calib:                                                       # Exp X6-lite (25 Oct)
+        grid = [(aa, round(bb, 2)) for aa in range(-30, 31, 5) for bb in np.arange(0.85, 1.301, 0.05)]
+        cal = blend.copy()
+        bv = blend[val]
+        print("calibration y' = y + a + (b - 1)(y - 400) per band, chosen on validation (TIMSE_90d):")
+        for lo, hi in bands:
+            sl = slice(lo - 1, hi)
+            scores, par = {}, {}
+            for i in range(0, len(grid), 40):
+                P = {}
+                for aa, bb in grid[i:i + 40]:
+                    k = f"c{aa:+d}/{bb:.2f}"
+                    par[k] = (aa, bb)
+                    P[k] = bv[:, sl] + aa + (bb - 1) * (bv[:, sl] - 400)
+                scores.update(timse90(Yv[:, sl], P, tv, None, a.block_days).to_dict())
+            best = min(scores, key=scores.get)
+            aa, bb = par[best]
+            cal[:, sl] = blend[:, sl] + aa + (bb - 1) * (blend[:, sl] - 400)
+            print(f"  leads {lo:2d}-{hi:2d}: a = {aa:+d} km/s, b = {bb:.2f}  val TIMSE_90d {scores['c+0/1.00']:8.1f} -> "
+                  f"{scores[best]:8.1f}")
     alt_blends = {}
+    if a.calib:
+        alt_blends[name + "+cal"] = cal
     for (c, m, n), x in zip(alts, Malt):
         Wa = fit_weights([M[0], x], [aname, n])
         alt_blends["blend[" + amodel + "|" + n + "]"] = Wa[0][None, :] * M[0] + Wa[1][None, :] * x
+    for pr, mp in zip(pairs_alt, Mpair):
+        Wa = fit_weights(mp, [pr[0][2], pr[1][2]])
+        alt_blends["blend[" + pr[0][2] + "|" + pr[1][2] + "]"] = Wa[0][None, :] * mp[0] + Wa[1][None, :] * mp[1]
     out = []
     per_block = {}
     splits = ["test"] + (["holdout"] if a.holdout else [])
@@ -137,7 +173,9 @@ def main():
             tab = block_table(Y[:, sl], P, t0, rows=rows, block_days=a.block_days)
             if spl == "holdout" and leads is None:
                 per_block[spl] = tab
-            pairs = [(name, n) for n in names] + [(n, aname) for n in names[1:]] + [(name, n) for n in alt_blends]
+            pairs = [(name, n) for n in names] + [(n, aname) for n in names[1:]] + \
+                [(name, n) for n in alt_blends if not n.endswith("+cal")] + \
+                ([(name + "+cal", name), (name + "+cal", aname)] if a.calib else [])
             for cand, ref in pairs:
                 res = paired(tab, cand, ref, n_boot=a.n_boot)
                 out.append({"compared_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"), "split": spl,

@@ -34,3 +34,27 @@ def test_splits_are_purged():
     t0 = pd.to_datetime(ds["t0"], utc=True)
     last_train = t0[ds["split"] == 0].max()
     assert last_train + pd.Timedelta(hours=72) <= pd.Timestamp("2016-05-01", tz="UTC")
+
+
+def test_compression_features_past_only_and_values():
+    """X3h: a step in N and Bt at t0 + 1 h must not show up at t0; a step 6 h before t0 must."""
+    fr = _frame()
+    cfg = dict(CFG, dataset=dict(CFG["dataset"], compression=True))
+    ds, meta = D.build(fr, cfg)
+    names = meta["feature_names"]
+    assert "logPt_3h" in names and "compress_12h" in names
+    p = ds["pos"]
+    i = len(p) // 2
+    k = names.index("logN_rise6h")
+    assert abs(ds["X_tab"][i, k]) < 1e-6                                   # constant N -> no rise
+    fr2 = fr.copy()
+    fr2.iloc[p[i]:, fr2.columns.get_loc("N")] = 20.0                        # step after the last usable row
+    fr2.iloc[p[i]:, fr2.columns.get_loc("Bt")] = 15.0
+    X2 = D.build(fr2, cfg)[0]["X_tab"]
+    assert np.allclose(X2[i], ds["X_tab"][i], equal_nan=True)              # nothing after t0 - 1 h used
+    fr3 = fr.copy()
+    fr3.iloc[p[i] - 6:, fr3.columns.get_loc("N")] = 20.0                    # step 6 h before t0
+    fr3.iloc[p[i] - 6:, fr3.columns.get_loc("Bt")] = 15.0
+    X3 = D.build(fr3, cfg)[0]["X_tab"]
+    assert X3[i, k] > 0.5 and X3[i, names.index("compress_12h")] > 1.0
+    assert X3[i, names.index("logPt_rise6h")] > 0.5

@@ -41,7 +41,6 @@ def parse_omni2(text):
 
 
 LIMITS = {"V": (200.0, 1200.0), "N": (0.05, 100.0), "T": (1e3, 5e6), "Bt": (0.0, 200.0), "Bz": (-200.0, 200.0)}
-SPEED_BINS = (350.0, 450.0)            # the bins OMNI used for its Wind normalisation (omni2_doc_addition)
 
 
 def clean(df):
@@ -54,37 +53,59 @@ def clean(df):
     return out
 
 
-def speed_bin(v):
-    return np.digitize(np.asarray(v, float), SPEED_BINS)        # 0: < 350, 1: 350-450, 2: > 450 (NaN -> 2)
+EDGES = np.arange(250.0, 851.0, 25.0)  # 25 km/s speed bins for the calibration curve
 
 
-def calibration_factors(omni, ace, period):
-    """Median ratio ACE RTSW / OMNI of N and T per OMNI speed bin over the overlap `period` (both series
-    exist): OMNI densities and temperatures are normalised to Wind/SWE, the live inputs and the target
-    are ACE real-time. Returns {"N": [f0, f1, f2], "T": [...], "n_hours": [...]} (median of log ratios)."""
+def calibration_factors(omni, ace, period, edges=EDGES, min_hours=100):
+    """Smooth calibration curve ACE RTSW / OMNI of N and T as a function of the OMNI speed, over the
+    overlap `period` (both series exist): OMNI densities and temperatures are normalised to Wind/SWE,
+    the live inputs and the target are ACE real time. Median log ratio per 25 km/s bin (bins with fewer
+    than min_hours take the nearest valid bin); apply_calibration interpolates linearly in V, so there is
+    no jump at bin edges (a step at 350 km/s would fake density jumps when the speed crosses it).
+    Also returns the median N and T ratio per year (does the ACE scale drift?)."""
     lo, hi = (pd.Timestamp(x, tz="UTC") for x in period)
     o = omni[(omni.index >= lo) & (omni.index <= hi)]
     j = o.join(ace[["N", "T", "V"]], how="inner", rsuffix="_ace")
-    fac = {"N": [], "T": [], "n_hours": []}
-    b = speed_bin(j["V"])
-    for k in range(3):
-        m = (b == k) & np.isfinite(j["V"])
-        nh = []
-        for c in ("N", "T"):
-            r = np.log(j.loc[m, f"{c}_ace"] / j.loc[m, c])
-            r = r[np.isfinite(r)]
-            fac[c].append(float(np.exp(np.median(r))) if len(r) > 100 else 1.0)
-            nh.append(int(len(r)))
-        fac["n_hours"].append(min(nh))
+    v = j["V"].to_numpy(float)
+    centers = (edges[:-1] + edges[1:]) / 2
+    b = np.digitize(v, edges) - 1
+    fac = {"v": centers.tolist()}
+    for c in ("N", "T"):
+        r = np.log(j[f"{c}_ace"].to_numpy(float) / j[c].to_numpy(float))
+        ok = np.isfinite(r) & np.isfinite(v)
+        med, cnt = np.full(len(centers), np.nan), np.zeros(len(centers), int)
+        for k in range(len(centers)):
+            m = ok & (b == k)
+            cnt[k] = int(m.sum())
+            if cnt[k] >= min_hours:
+                med[k] = np.median(r[m])
+        good = np.flatnonzero(np.isfinite(med))
+        if len(good) == 0:
+            med[:] = 0.0
+        else:
+            for k in np.flatnonzero(~np.isfinite(med)):
+                med[k] = med[good[np.argmin(np.abs(good - k))]]
+        fac[c] = np.exp(med).tolist()
+        fac[f"n_{c}"] = cnt.tolist()
+        yr = pd.Series(r[ok], index=j.index[ok]).groupby(j.index[ok].year).median()
+        fac[f"{c}_by_year"] = {int(y): round(float(np.exp(x)), 3) for y, x in yr.items()}
     return fac
 
 
 def apply_calibration(df, fac):
     out = df.copy()
-    b = speed_bin(out["V"])
+    v = out["V"].to_numpy(float)
+    v = np.where(np.isfinite(v), v, 400.0)
     for c in ("N", "T"):
-        out[c] = out[c] * np.asarray(fac[c])[b]
+        out[c] = out[c] * np.interp(v, fac["v"], fac[c])
     return out
+
+
+def summary(fac):
+    """Short text of the curve at a few speeds and of the yearly N ratio."""
+    at = {s: (round(float(np.interp(s, fac["v"], fac["N"])), 3), round(float(np.interp(s, fac["v"], fac["T"])), 3))
+          for s in (300, 350, 400, 450, 500, 600, 700)}
+    return f"(N, T) factor at V = {at}; N ratio by year {fac.get('N_by_year')}"
 
 
 def load_omni(path):

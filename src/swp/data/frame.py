@@ -9,7 +9,7 @@ import pandas as pd
 from ..paths import DATA
 from .ace_l2 import load_l2_hourly
 from .ace_rtsw import load_rtsw
-from .omni import apply_calibration, calibration_factors, clean, load_omni
+from .omni import apply_calibration, calibration_factors, clean, load_omni, summary
 
 CHANNELS = ["V", "N", "T", "Bt", "Bz"]
 
@@ -24,7 +24,7 @@ def load_frame(data_cfg, source=None):
         # ACE real-time (the scored product) from then on. Models see a longer in-situ history; the
         # validation / test / holdout periods are pure ACE RTSW, as in v4.
         # Treatment (OMNI documentation + literature review, 25 Oct): impossible values -> NaN; N and T
-        # rescaled to the ACE real-time scale with median ratios per speed bin over the overlap
+        # rescaled to the ACE real-time scale with a smooth curve in V (median ratios per 25 km/s) over the overlap
         # (data.omni_calibration_period, default 2000-2016); column src_omni = 1 in the OMNI era (the
         # dataset adds it as the feature omni_era: absorbs era offsets, always 0 live). The ~40-60 min
         # bow-shock time shift of OMNI is not undone (small against 72 h).
@@ -33,8 +33,7 @@ def load_frame(data_cfg, source=None):
         om.index = om.index.as_unit("ns")
         cut = pd.Timestamp(data_cfg.get("omni_until", "2000-01-01"), tz="UTC")
         fac = calibration_factors(om, ace, data_cfg.get("omni_calibration_period", ["2000-01-01", "2016-12-31"]))
-        print("OMNI -> ACE RTSW calibration per speed bin (<350, 350-450, >450 km/s):",
-              {k: [round(x, 3) for x in v] for k, v in fac.items()}, flush=True)
+        print("OMNI -> ACE RTSW calibration (smooth in V):", summary(fac), flush=True)
         om = apply_calibration(om[om.index < cut], fac)[CHANNELS].astype("float32")
         ace = ace[ace.index >= cut]
         out = pd.concat([om, ace]).sort_index()

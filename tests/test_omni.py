@@ -37,7 +37,7 @@ def test_frame_splices_omni_before_cut_and_ace_after(monkeypatch):
     assert (out.loc["2000-01-01":, "V"] == 500).all()                            # ACE from the cut on
     assert list(out.columns) == F.CHANNELS + ["src_omni"]
     assert (out.loc[:"1999-12-31 23:00", "src_omni"] == 1).all() and (out.loc["2000-01-01":, "src_omni"] == 0).all()
-    assert out.attrs["omni_calibration"]["N"] == [1.0, 1.0, 1.0]                 # < 100 overlap hours: no rescaling
+    assert np.allclose(out.attrs["omni_calibration"]["N"], 1.0)                 # < 100 overlap hours: no rescaling
 
 
 def test_clean_and_calibration_per_speed_bin():
@@ -48,9 +48,12 @@ def test_clean_and_calibration_per_speed_bin():
     ace["N"] = np.r_[np.full(200, 12.0), np.full(200, 10.0), np.full(200, 8.0)]   # ACE / OMNI = 1.2, 1.0, 0.8
     ace["T"] = 2e5
     fac = calibration_factors(om, ace, ["2005-01-01", "2005-12-31"])
-    assert np.allclose(fac["N"], [1.2, 1.0, 0.8]) and np.allclose(fac["T"], [2.0, 2.0, 2.0])
+    assert np.allclose(fac["T"], 2.0)
     cal = apply_calibration(om, fac)
     assert np.allclose(cal.N.to_numpy(), ace.N.to_numpy()) and np.allclose(cal.V, om.V)
+    f = np.interp([325.0, 337.5, 350.0], fac["v"], fac["N"])                       # continuous between bins
+    assert f[0] >= f[1] >= f[2] and f[0] <= 1.2 + 1e-9 and f[2] >= 1.0 - 1e-9
+    assert fac["N_by_year"] == {2005: 1.0}
     bad = om.iloc[:3].copy()
     bad["V"] = [150.0, 500.0, 1500.0]
     bad["N"] = [5.0, 150.0, 5.0]

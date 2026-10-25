@@ -66,6 +66,8 @@ def main():
     ap.add_argument("--regime", default=None,
                     help="Exp X3e-2: config whose run holds the predictions regime_p / regime_expert "
                          "(train_regime.py): y' = blend + lambda * p * (expert - blend), lambda per band on validation")
+    ap.add_argument("--regime-max", type=float, default=2.0, help="largest lambda tried (1 = plain mixture of experts)")
+    ap.add_argument("--blocks", action="store_true", help="also print the test split block by block")
     ap.add_argument("--alt-pair", action="append", default=[],
                     help="'cfgA.yaml:model,cfgB.yaml:model': another two-member blend with its own validation weights "
                          "(on the main run's validation rows), compared with the main blend, e.g. the old candidate (X9)")
@@ -207,7 +209,7 @@ def main():
             print(f"  leads {lo:2d}-{hi:2d}: " + "  ".join(f"T{g + 1}: a {par[g][0]:+d} b {par[g][1]:.2f}" for g in range(3))
                   + f"  -> val TIMSE_90d {v_final:8.1f}")
     if a.regime:                                                      # Exp X3e-2 (25 Oct)
-        lam_grid = [0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
+        lam_grid = [x for x in (0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0) if x <= a.regime_max + 1e-9]
         reg = blend.copy()
         pv, ev, bvv = Rreg[0][val], Rreg[1][val], blend[val]
         print("regime: y' = blend + lambda * p * (expert - blend), lambda per band on validation (TIMSE_90d):")
@@ -219,7 +221,7 @@ def main():
             lam = float(best[1:])
             reg[:, sl] = blend[:, sl] + lam * Rreg[0][:, sl] * (Rreg[1][:, sl] - blend[:, sl])
             print(f"  leads {lo:2d}-{hi:2d}: lambda = {lam:.2f}  val TIMSE_90d {sc['l0.00']:8.1f} -> {sc[best]:8.1f}  "
-                  f"(lambda 1: {sc['l1.00']:8.1f})")
+                  f"(lambda 1: {sc.get('l1.00', float('nan')):8.1f})")
     alt_blends = {}
     if a.regime:
         alt_blends[name + "+reg"] = reg
@@ -244,7 +246,7 @@ def main():
             P[name] = blend[:, sl]
             P.update({n: x[:, sl] for n, x in alt_blends.items()})
             tab = block_table(Y[:, sl], P, t0, rows=rows, block_days=a.block_days)
-            if spl == "holdout" and leads is None:
+            if leads is None and (spl == "holdout" or a.blocks):
                 per_block[spl] = tab
             pairs = [(name, n) for n in names] + [(n, aname) for n in names[1:]] + \
                 [(name, n) for n in alt_blends if not n.endswith(("+cal", "+calS", "+reg"))] + \
@@ -267,6 +269,14 @@ def main():
         t = per_block["holdout"].pivot_table(index=["block", "block_start"], columns="model", values="TIMSE")
         t["blend_vs_A"] = t[name] / t[aname] - 1
         print("\nholdout, block by block (few blocks: read the direction, not the p-value):")
+        print(t.round(3).to_string())
+    if a.blocks and "test" in per_block:
+        t = per_block["test"].pivot_table(index=["block", "block_start"], columns="model", values="TIMSE")
+        keep = [aname, name] + [n for n in alt_blends if n in t]
+        t = t[keep]
+        for n in keep[2:]:
+            t[n.replace(name, "") + "_vs_blend"] = t[n] / t[name] - 1
+        print("\ntest, block by block (TIMSE; relative change vs the blend):")
         print(t.round(3).to_string())
     f = RESULTS / "comparisons.csv"
     df.to_csv(f, mode="a", header=not f.exists(), index=False)

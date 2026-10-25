@@ -7,6 +7,7 @@ Output: $SWP_DATA/omni/raw/omni2_YYYY.dat and $SWP_DATA/omni/omni2_hourly.parque
 plus the fraction of valid hours per decade. Run on an Engaging login node (needs internet).
 """
 import argparse
+import os
 import sys
 import time
 import urllib.request
@@ -49,11 +50,18 @@ def main():
         print(f"  {y}: {len(df)} hours, V valid {df.V.notna().mean():.2f}", flush=True)
     df = pd.concat(parts).sort_index()
     df = df[~df.index.duplicated()]
-    df.to_parquet(a.out / "omni2_hourly.parquet")
+    dest = a.out / "omni2_hourly.parquet"
+    tmp = dest.with_suffix(".tmp.parquet")
+    df.to_parquet(tmp)
+    back = pd.read_parquet(tmp)                    # verify before replacing (a 0-byte file was seen on 25 Oct)
+    if os.path.getsize(tmp) == 0 or len(back) != len(df):
+        raise SystemExit(f"parquet write failed ({os.path.getsize(tmp)} bytes, {len(back)} rows): check the quota")
+    os.replace(tmp, dest)
+    print(f"wrote {dest} ({os.path.getsize(dest) / 1e6:.1f} MB, {len(df)} hours)")
     dec = (df.index.year // 10) * 10
     print("\nvalid fraction per decade:")
     print(df.notna().groupby(dec).mean().round(2).to_string())
-    print("->", a.out / "omni2_hourly.parquet")
+    print("->", dest)
 
 
 if __name__ == "__main__":

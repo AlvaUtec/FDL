@@ -59,6 +59,10 @@ def main():
     ap.add_argument("--calib", action="store_true",
                     help="Exp X6-lite: also an affine calibration of the blend per lead band, y' = y + a + (b - 1)(y - 400), "
                          "a and b chosen on validation by TIMSE_90d (the blend weights come first)")
+    ap.add_argument("--calib-state", default=None,
+                    help="Exp X6: state-dependent calibration. Feature of A's dataset known at t0 (e.g. V_mean_27d); "
+                         "issue times are split in terciles of it (cut points from validation) and each tercile gets its "
+                         "own a, b per band (coordinate search on the validation TIMSE_90d, starting from --calib)")
     ap.add_argument("--alt-pair", action="append", default=[],
                     help="'cfgA.yaml:model,cfgB.yaml:model': another two-member blend with its own validation weights "
                          "(on the main run's validation rows), compared with the main blend, e.g. the old candidate (X9)")
@@ -78,7 +82,7 @@ def main():
     acfg, amodel, aname = spec(a.a)
     specs = [spec(x) for x in [a.a, a.b] + ([a.c] if a.c else [])]
     names = [n for _, _, n in specs]
-    ds, _ = D.load(run_dir(acfg) / "dataset")
+    ds, ameta = D.load(run_dir(acfg) / "dataset")
     Y = np.asarray(ds["Y"], np.float64)
     H = Y.shape[1]
     t0 = pd.to_datetime(np.asarray(ds["t0"]), utc=True)
@@ -131,11 +135,14 @@ def main():
     Wb = fit_weights(M, names)
     blend = sum(Wb[k][None, :] * M[k] for k in range(len(M)))
     name = "blend[" + "|".join([amodel] + names[1:]) + "]"
+    if a.calib_state:
+        a.calib = True
     if a.calib:                                                       # Exp X6-lite (25 Oct)
         grid = [(aa, round(bb, 2)) for aa in range(-30, 31, 5) for bb in np.arange(0.85, 1.301, 0.05)]
         cal = blend.copy()
         bv = blend[val]
         print("calibration y' = y + a + (b - 1)(y - 400) per band, chosen on validation (TIMSE_90d):")
+        glob_par = {}
         for lo, hi in bands:
             sl = slice(lo - 1, hi)
             scores, par = {}, {}
@@ -151,9 +158,49 @@ def main():
             cal[:, sl] = blend[:, sl] + aa + (bb - 1) * (blend[:, sl] - 400)
             print(f"  leads {lo:2d}-{hi:2d}: a = {aa:+d} km/s, b = {bb:.2f}  val TIMSE_90d {scores['c+0/1.00']:8.1f} -> "
                   f"{scores[best]:8.1f}")
+            glob_par[(lo, hi)] = (aa, bb)
+    if a.calib_state:                                                 # Exp X6 (25 Oct)
+        # TIMSE thresholds are the speeds observed in the evaluation window, so the optimal shift depends on
+        # how active the window is: in a quiet window a fast-wind hour weighs far more than in an active one.
+        # The weighted loss already gives E[wY]/E[w] for the AVERAGE training window; here the recent activity
+        # (a feature known at t0) picks a / b per tercile.
+        s = np.asarray(ds["X_tab"][:, ameta["feature_names"].index(a.calib_state)], np.float64)
+        q = np.nanquantile(s[val], [1 / 3, 2 / 3])
+        grp = np.digitize(np.where(np.isfinite(s), s, np.nanmedian(s[val])), q)
+        gv = grp[val]
+        sgrid = [(aa, round(bb, 2)) for aa in range(-20, 21, 5) for bb in np.arange(0.90, 1.301, 0.05)]
+        cals = blend.copy()
+        print(f"state-dependent calibration on {a.calib_state} terciles (cuts {q[0]:.1f}, {q[1]:.1f}):")
+        for lo, hi in bands:
+            sl = slice(lo - 1, hi)
+            par = {g: glob_par[(lo, hi)] for g in range(3)}
+
+            def apply(pp, rows_grp, base):
+                out = base.copy()
+                for g, (aa, bb) in pp.items():
+                    m = rows_grp == g
+                    out[m] = base[m] + aa + (bb - 1) * (base[m] - 400)
+                return out
+            bvs = blend[val][:, sl]
+            for g in range(3):
+                scores, cand = {}, {}
+                for i in range(0, len(sgrid), 40):
+                    P = {}
+                    for aa, bb in sgrid[i:i + 40]:
+                        k = f"g{g}c{aa:+d}/{bb:.2f}"
+                        cand[k] = (aa, bb)
+                        P[k] = apply({**par, g: (aa, bb)}, gv, bvs)
+                    scores.update(timse90(Yv[:, sl], P, tv, None, a.block_days).to_dict())
+                par[g] = cand[min(scores, key=scores.get)]
+            cals[:, sl] = apply(par, grp, blend[:, sl])
+            v_final = timse90(Yv[:, sl], {"x": apply(par, gv, bvs)}, tv, None, a.block_days)["x"]
+            print(f"  leads {lo:2d}-{hi:2d}: " + "  ".join(f"T{g + 1}: a {par[g][0]:+d} b {par[g][1]:.2f}" for g in range(3))
+                  + f"  -> val TIMSE_90d {v_final:8.1f}")
     alt_blends = {}
     if a.calib:
         alt_blends[name + "+cal"] = cal
+    if a.calib_state:
+        alt_blends[name + "+calS"] = cals
     for (c, m, n), x in zip(alts, Malt):
         Wa = fit_weights([M[0], x], [aname, n])
         alt_blends["blend[" + amodel + "|" + n + "]"] = Wa[0][None, :] * M[0] + Wa[1][None, :] * x
@@ -174,8 +221,9 @@ def main():
             if spl == "holdout" and leads is None:
                 per_block[spl] = tab
             pairs = [(name, n) for n in names] + [(n, aname) for n in names[1:]] + \
-                [(name, n) for n in alt_blends if not n.endswith("+cal")] + \
-                ([(name + "+cal", name), (name + "+cal", aname)] if a.calib else [])
+                [(name, n) for n in alt_blends if not n.endswith(("+cal", "+calS"))] + \
+                ([(name + "+cal", name), (name + "+cal", aname)] if a.calib else []) + \
+                ([(name + "+calS", name), (name + "+calS", name + "+cal"), (name + "+calS", aname)] if a.calib_state else [])
             for cand, ref in pairs:
                 res = paired(tab, cand, ref, n_boot=a.n_boot)
                 out.append({"compared_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"), "split": spl,

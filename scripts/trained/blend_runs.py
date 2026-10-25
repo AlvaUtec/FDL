@@ -63,6 +63,9 @@ def main():
                     help="Exp X6: state-dependent calibration. Feature of A's dataset known at t0 (e.g. V_mean_27d); "
                          "issue times are split in terciles of it (cut points from validation) and each tercile gets its "
                          "own a, b per band (coordinate search on the validation TIMSE_90d, starting from --calib)")
+    ap.add_argument("--regime", default=None,
+                    help="Exp X3e-2: config whose run holds the predictions regime_p / regime_expert "
+                         "(train_regime.py): y' = blend + lambda * p * (expert - blend), lambda per band on validation")
     ap.add_argument("--alt-pair", action="append", default=[],
                     help="'cfgA.yaml:model,cfgB.yaml:model': another two-member blend with its own validation weights "
                          "(on the main run's validation rows), compared with the main blend, e.g. the old candidate (X9)")
@@ -128,10 +131,17 @@ def main():
     Mpair = [[load_preds(c, m, H).reindex(t0).to_numpy(np.float64) for c, m, _ in pr] for pr in pairs_alt]
     for mp in Mpair:
         ok = ok & np.isfinite(mp[0]) & np.isfinite(mp[1])
+    Rreg = None
+    if a.regime:
+        rc = load_cfg(a.regime)
+        Rreg = [load_preds(rc, m, H).reindex(t0).to_numpy(np.float64) for m in ("regime_p", "regime_expert")]
+        ok = ok & np.isfinite(Rreg[0]) & np.isfinite(Rreg[1])
     ok = ok & np.logical_and.reduce([np.isfinite(x) for x in Malt]) if Malt else ok
     M = [np.where(ok, x, np.nan) for x in M]                          # identical pairs for every blend
     Malt = [np.where(ok, x, np.nan) for x in Malt]
     Mpair = [[np.where(ok, x, np.nan) for x in mp] for mp in Mpair]
+    if Rreg is not None:
+        Rreg = [np.where(ok, x, np.nan) for x in Rreg]
     Wb = fit_weights(M, names)
     blend = sum(Wb[k][None, :] * M[k] for k in range(len(M)))
     name = "blend[" + "|".join([amodel] + names[1:]) + "]"
@@ -196,7 +206,23 @@ def main():
             v_final = timse90(Yv[:, sl], {"x": apply(par, gv, bvs)}, tv, None, a.block_days)["x"]
             print(f"  leads {lo:2d}-{hi:2d}: " + "  ".join(f"T{g + 1}: a {par[g][0]:+d} b {par[g][1]:.2f}" for g in range(3))
                   + f"  -> val TIMSE_90d {v_final:8.1f}")
+    if a.regime:                                                      # Exp X3e-2 (25 Oct)
+        lam_grid = [0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
+        reg = blend.copy()
+        pv, ev, bvv = Rreg[0][val], Rreg[1][val], blend[val]
+        print("regime: y' = blend + lambda * p * (expert - blend), lambda per band on validation (TIMSE_90d):")
+        for lo, hi in bands:
+            sl = slice(lo - 1, hi)
+            P = {f"l{lam:.2f}": bvv[:, sl] + lam * pv[:, sl] * (ev[:, sl] - bvv[:, sl]) for lam in lam_grid}
+            sc = timse90(Yv[:, sl], P, tv, None, a.block_days).to_dict()
+            best = min(sc, key=sc.get)
+            lam = float(best[1:])
+            reg[:, sl] = blend[:, sl] + lam * Rreg[0][:, sl] * (Rreg[1][:, sl] - blend[:, sl])
+            print(f"  leads {lo:2d}-{hi:2d}: lambda = {lam:.2f}  val TIMSE_90d {sc['l0.00']:8.1f} -> {sc[best]:8.1f}  "
+                  f"(lambda 1: {sc['l1.00']:8.1f})")
     alt_blends = {}
+    if a.regime:
+        alt_blends[name + "+reg"] = reg
     if a.calib:
         alt_blends[name + "+cal"] = cal
     if a.calib_state:
@@ -221,7 +247,8 @@ def main():
             if spl == "holdout" and leads is None:
                 per_block[spl] = tab
             pairs = [(name, n) for n in names] + [(n, aname) for n in names[1:]] + \
-                [(name, n) for n in alt_blends if not n.endswith(("+cal", "+calS"))] + \
+                [(name, n) for n in alt_blends if not n.endswith(("+cal", "+calS", "+reg"))] + \
+                ([(name + "+reg", name), (name + "+reg", aname)] if a.regime else []) + \
                 ([(name + "+cal", name), (name + "+cal", aname)] if a.calib else []) + \
                 ([(name + "+calS", name), (name + "+calS", name + "+cal"), (name + "+calS", aname)] if a.calib_state else [])
             for cand, ref in pairs:

@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""X3e-2 (25 Oct): regime submodel for fast wind, one detector and one expert per lead.
+
+Every model so far underestimates fast wind (bias about -190 km/s at V >= 700), where TIMSE weighs the
+most: when an arrival is uncertain the regression goes half way. Two pieces per lead, on the dataset of
+--config (default the image Ridge of the candidate, x3h_kmunet: in-situ + compression + coronal holes):
+  detector  XGBoost classifier, p = P(V(t0 + h) >= --thr), early stopping on the validation log loss
+  expert    Ridge on the residual vs persistence, trained only where V(t0 + h) >= --expert-thr (TIMSE
+            weights, alpha on the validation rows of the same regime): the speed GIVEN fast wind
+Saved as predictions "regime_p" (p, 0-1) and "regime_expert" (km/s) of that run, for
+blend_runs.py --regime, which uses  y' = blend + lambda * p * (expert - blend)  with lambda per lead
+band chosen on validation (lambda = 0: no change; 1: the mixture (1 - p) blend + p expert).
+Prints the detector skill (AUC, Brier vs climatology) on validation and test.
+
+    python scripts/trained/train_regime.py --config configs/trained_x3h_kmunet.yaml
+"""
+import json
+import os
+import time
+
+import numpy as np
+import pandas as pd
+import xgboost as xgb
+from sklearn.linear_model import Ridge
+from sklearn.metrics import roc_auc_score
+from _common import D, load_all, load_cfg, parser, split_idx, sub, weights_for
+
+from swp.models.ridge import Preproc
+from swp.models.xgb import device
+
+ap = parser(__doc__)
+ap.add_argument("--thr", type=float, default=550.0, help="fast wind for the detector (km/s)")
+ap.add_argument("--expert-thr", type=float, default=500.0, help="rows used to train the expert (km/s)")
+ap.add_argument("--leads", default=None, help="subset for a quick test, e.g. '12,48'")
+a = ap.parse_args()
+cfg = load_cfg(a.config)
+ds, meta, wfn = load_all(cfg)
+X = np.asarray(ds["X_tab"], np.float32)
+Y = np.asarray(ds["Y"], np.float64)
+base = np.asarray(ds["base"], np.float64)
+N, H = Y.shape
+tr, va = split_idx(ds, "train"), split_idx(ds, "val")
+W = weights_for(Y, cfg, wfn)
+dev = device()
+nthread = int(os.environ.get("SLURM_CPUS_PER_TASK", os.cpu_count()))
+leads = [int(x) for x in a.leads.split(",")] if a.leads else list(range(1, H + 1))
+P = np.full((N, H), np.nan, np.float32)
+E = np.full((N, H), np.nan, np.float32)
+dall = xgb.DMatrix(X, nthread=nthread)
+params = {"objective": "binary:logistic", "eval_metric": "logloss", "tree_method": "hist", "device": dev,
+          "max_depth": 5, "eta": 0.05, "subsample": 0.8, "colsample_bytree": 0.6, "min_child_weight": 20,
+          "nthread": nthread}
+alphas = cfg["models"]["ridge"]["alphas"]
+logs = []
+print(f"regime submodel: {len(leads)} leads, detector V >= {a.thr:.0f}, expert on V >= {a.expert_thr:.0f}, "
+      f"device {dev}, train {len(tr)} / val {len(va)} rows", flush=True)
+for k in leads:
+    t = time.time()
+    y = Y[:, k - 1]
+    mtr, mva = tr[np.isfinite(y[tr])], va[np.isfinite(y[va])]
+    dtr = xgb.QuantileDMatrix(X[mtr], (y[mtr] >= a.thr).astype(np.float32), nthread=nthread)
+    dva = xgb.QuantileDMatrix(X[mva], (y[mva] >= a.thr).astype(np.float32), ref=dtr, nthread=nthread)
+    b = xgb.train(params, dtr, num_boost_round=2000, evals=[(dva, "val")], early_stopping_rounds=100,
+                  verbose_eval=False)
+    P[:, k - 1] = b.predict(dall, iteration_range=(0, b.best_iteration + 1))
+    # expert: Ridge on the fast-wind rows only
+    etr, eva = mtr[y[mtr] >= a.expert_thr], mva[y[mva] >= a.expert_thr]
+    pre = Preproc().fit(X[etr])
+    Ztr, Zva = pre.transform(X[etr]), pre.transform(X[eva])
+    rtr = y[etr] - base[etr]
+    best = None
+    for al in alphas:
+        m = Ridge(alpha=al).fit(Ztr, rtr, sample_weight=W[etr, k - 1])
+        err = np.average((base[eva] + m.predict(Zva) - y[eva]) ** 2, weights=W[eva, k - 1]) if len(eva) else 0.0
+        if best is None or err < best[0]:
+            best = (err, al, m)
+    E[:, k - 1] = base + best[2].predict(pre.transform(X))
+    logs.append({"lead": k, "best_iteration": int(b.best_iteration), "val_logloss": float(b.best_score),
+                 "expert_alpha": best[1], "n_expert_train": int(len(etr)), "pos_rate_train": float((y[mtr] >= a.thr).mean()),
+                 "seconds": round(time.time() - t, 1)})
+    print(logs[-1], flush=True)
+
+# skill of the detector at the Benchlab issue hours
+t0 = pd.to_datetime(np.asarray(ds["t0"]), utc=True)
+split = np.asarray(ds["split"])
+cad = np.isin(t0.hour, cfg["evaluate"]["issue_hours_utc"])
+print("\ndetector skill (AUC; Brier score vs climatology of the train split):")
+rows = []
+for name in ("val", "test"):
+    s = cad & (split == D.SPLIT_CODES[name])
+    for k in [x for x in (6, 12, 24, 36, 48, 60, 72) if x in leads]:
+        y = Y[s, k - 1]
+        m = np.isfinite(y)
+        lab, p = (y[m] >= a.thr).astype(float), P[s, k - 1][m]
+        clim = float((Y[tr, k - 1][np.isfinite(Y[tr, k - 1])] >= a.thr).mean())
+        auc = roc_auc_score(lab, p) if 0 < lab.mean() < 1 else np.nan
+        rows.append({"split": name, "lead": k, "pos_rate": lab.mean(), "AUC": auc, "Brier": np.mean((p - lab) ** 2),
+                     "Brier_clim": np.mean((clim - lab) ** 2)})
+R = pd.DataFrame(rows)
+R["BSS"] = 1 - R.Brier / R.Brier_clim
+print(R.round(3).to_string(index=False))
+meta_cols = {"t0": t0, "split": split}
+for name, A in (("regime_p", P), ("regime_expert", E)):
+    df = pd.DataFrame({**meta_cols, **{f"p{k}": A[:, k - 1] for k in range(1, H + 1)}})
+    f = sub(cfg, "predictions", name) / "shard_000.parquet"
+    df.to_parquet(f, index=False)
+    print("wrote", f)
+out = sub(cfg, "models", "regime")
+json.dump({"thr": a.thr, "expert_thr": a.expert_thr, "leads": logs}, open(out / "log.json", "w"), indent=1)
+R.to_csv(out / "detector_skill.csv", index=False)
+print("->", out)

@@ -162,6 +162,8 @@ def build(frame, cfg):
     add(np.clip(a - vlast[a], 0, 999).astype(np.float32), "V_age_h")
     doy = frame.index[pos].dayofyear.to_numpy()
     add(np.sin(2 * np.pi * doy / 365.25), "doy_sin"); add(np.cos(2 * np.pi * doy / 365.25), "doy_cos")
+    if "src_omni" in frame.columns:                  # Exp X10: 1 in the OMNI era (always 0 live)
+        add(frame["src_omni"].to_numpy(np.float32)[a], "omni_era")
     if dcfg.get("compression", False):               # Exp X3h: "si los vientos solares empujan"
         for x, name in compression_features(frame, a):
             add(x, name)
@@ -190,6 +192,8 @@ def build(frame, cfg):
         from . import solar_cycle
         Xc, nc, extra["solar_cycle"] = solar_cycle.build_features(t0.asi8, cfg["solar_cycle"], DATA)
         X, names = np.concatenate([X, Xc], axis=1), names + nc
+    if frame.attrs.get("omni_calibration"):
+        extra["omni_calibration"] = frame.attrs["omni_calibration"]
     meta = {"feature_names": names, "channels": CHANNELS, "frame_start": str(frame.index[0]),
             "n_hours": T, "horizon_h": H, "availability_lag_h": lag,
             "split_codes": SPLIT_CODES, "config": cfg, **extra}

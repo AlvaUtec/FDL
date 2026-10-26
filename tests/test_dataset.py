@@ -58,3 +58,23 @@ def test_compression_features_past_only_and_values():
     X3 = D.build(fr3, cfg)[0]["X_tab"]
     assert X3[i, k] > 0.5 and X3[i, names.index("compress_12h")] > 1.0
     assert X3[i, names.index("logPt_rise6h")] > 0.5
+
+
+def test_density_relative_is_scale_free():
+    """X3i: with density_relative, multiplying N by a constant leaves every feature unchanged."""
+    fr = _frame()
+    rng = np.random.default_rng(0)
+    fr["N"] = (5.0 * np.exp(rng.normal(0, 0.3, len(fr)))).astype("float32")
+    cfg = dict(CFG, dataset=dict(CFG["dataset"], compression=True, density_relative=True))
+    ds1, meta = D.build(fr, cfg)
+    fr2 = fr.copy()
+    fr2["N"] = fr2["N"] * 0.4
+    ds2, _ = D.build(fr2, cfg)
+    names = meta["feature_names"]
+    for n in [n for n in names if n.startswith(("N_", "logPdyn_3h"))]:
+        j = names.index(n)
+        assert np.allclose(ds1["X_tab"][:, j], ds2["X_tab"][:, j], atol=1e-4, equal_nan=True), n
+    assert np.allclose(ds1["channels"][:, 1], ds2["channels"][:, 1], atol=1e-4, equal_nan=True)
+    cfg_abs = dict(CFG, dataset=dict(CFG["dataset"], compression=True))
+    d_abs = D.build(fr2, cfg_abs)[0]["X_tab"][:, names.index("N_last")]
+    assert not np.allclose(d_abs, ds2["X_tab"][:, names.index("N_last")], equal_nan=True)     # absolute differs

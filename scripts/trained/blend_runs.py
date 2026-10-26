@@ -68,6 +68,10 @@ def main():
                          "(train_regime.py): y' = blend + lambda * p * (expert - blend), lambda per band on validation")
     ap.add_argument("--regime-max", type=float, default=2.0, help="largest lambda tried (1 = plain mixture of experts)")
     ap.add_argument("--blocks", action="store_true", help="also print the test split block by block")
+    ap.add_argument("--events", action="store_true",
+                    help="with --regime: hits / false alarms / misses of the detector (p >= 0.5 vs V >= 550) per test "
+                         "block, false alarms split into timing errors (fast wind within 24 h) and no arrival, and the "
+                         "worst false-alarm episodes")
     ap.add_argument("--regime-gate", action="store_true",
                     help="also a gated version against false alarms: the correction uses g = clip((p - p_min)/(1 - p_min), 0, 1) "
                          "instead of p, with p_min and lambda per band chosen on validation (model '+regG')")
@@ -305,9 +309,73 @@ def main():
             t[n.replace(name, "") + "_vs_blend"] = t[n] / t[name] - 1
         print("\ntest, block by block (TIMSE; relative change vs the blend):")
         print(t.round(3).to_string())
+    if a.events and a.regime:
+        regime_events(a, Y, t0, cad & (split == D.SPLIT_CODES["test"]), Rreg, blend, reg)
     f = RESULTS / "comparisons.csv"
     df.to_csv(f, mode="a", header=not f.exists(), index=False)
     print("appended ->", f)
+
+
+def regime_events(a, Y, t0, rows, Rreg, blend, reg, thr=550.0, p_alarm=0.5, leads=(24, 48, 72)):
+    """X3e-2 diagnosis (26 Oct): where does the regime correction win or lose? Contingency of the detector
+    (alarm = p >= p_alarm, event = V >= thr) per test block, false alarms split into timing errors (fast wind
+    observed within +-24 h of the target hour) and no arrival, and the false-alarm episodes of the blocks
+    where the regime loses the most."""
+    from swp.eval.metrics import BLOCK_ORIGIN, block_index, timse
+    obs = pd.Series(Y[:, 0], index=t0 + pd.Timedelta(hours=1))
+    obs = obs[~obs.index.duplicated()].sort_index().asfreq("1h")
+    roll = obs.rolling(49, center=True, min_periods=1).max()          # max V within +-24 h
+    b = block_index(t0, a.block_days, BLOCK_ORIGIN)
+    o = pd.Timestamp(BLOCK_ORIGIN, tz="UTC")
+    P = Rreg[0]
+    tab = []
+    for i in np.unique(b[rows]):
+        r = rows & (b == i)
+        okr = np.isfinite(Y[r]) & np.isfinite(reg[r]) & np.isfinite(blend[r])
+        d = timse(Y[r][okr], reg[r][okr], "unique") / timse(Y[r][okr], blend[r][okr], "unique") - 1 if okr.any() else np.nan
+        row = {"block_start": (o + pd.Timedelta(days=a.block_days * int(i))).date(), "reg_vs_blend": d}
+        for h in leads:
+            y, p = Y[r, h - 1], P[r, h - 1]
+            m = np.isfinite(y) & np.isfinite(p)
+            al, ev = (p >= p_alarm) & m, (y >= thr) & m
+            fa = al & ~ev
+            tgt = t0[r] + pd.Timedelta(hours=h)
+            near = roll.reindex(tgt).to_numpy() >= thr
+            row.update({f"hit{h}": int((al & ev).sum()), f"FA{h}": int(fa.sum()), f"FAtime{h}": int((fa & near).sum()),
+                        f"miss{h}": int((~al & ev).sum())})
+        tab.append(row)
+    T = pd.DataFrame(tab)
+    pd.set_option("display.width", 250)
+    print(f"\nregime events on test (alarm p >= {p_alarm}, event V >= {thr:.0f}; counts of issue times; FAtime = false "
+          "alarm with fast wind within +-24 h, i.e. a timing error):")
+    print(T.round(3).to_string(index=False))
+    for h in leads:
+        hit, fa, ft, mi = (int(T[f"{k}{h}"].sum()) for k in ("hit", "FA", "FAtime", "miss"))
+        print(f"  lead {h:2d} h: POD {hit / max(hit + mi, 1):.2f}  FAR {fa / max(hit + fa, 1):.2f}  "
+              f"false alarms {fa} ({ft / max(fa, 1):.0%} timing errors, {1 - ft / max(fa, 1):.0%} no fast wind within 24 h)")
+    h = 48
+    worst = T.sort_values("reg_vs_blend", ascending=False).head(3)
+    print(f"\nfalse-alarm episodes at lead {h} h in the 3 blocks where the regime loses most (t0 runs with p >= {p_alarm} "
+          f"and V(t0+{h}h) < {thr:.0f}):")
+    for _, w in worst.iterrows():
+        s0 = pd.Timestamp(w.block_start, tz="UTC")
+        r = rows & (t0 >= s0) & (t0 < s0 + pd.Timedelta(days=a.block_days))
+        idx = np.flatnonzero(r)
+        y, p = Y[idx, h - 1], P[idx, h - 1]
+        fa = np.isfinite(y) & (p >= p_alarm) & (y < thr)
+        if not fa.any():
+            continue
+        ii = idx[fa]
+        tt = t0[ii]
+        ep = np.cumsum(np.r_[True, np.diff(tt.asi8) > 12 * 3600 * 10**9])
+        eps = sorted(np.unique(ep), key=lambda e: -(ep == e).sum())[:6]      # the 6 longest episodes
+        print(f"  block {w.block_start} (regime {w.reg_vs_blend:+.1%}; {len(np.unique(ep))} episodes, longest 6 shown):")
+        for e in sorted(eps):
+            k = ii[ep == e]
+            tg = t0[k] + pd.Timedelta(hours=h)
+            print(f"    t0 {t0[k][0]:%Y-%m-%d %H} -> {t0[k][-1]:%m-%d %H} ({len(k)} issues): max p {P[k, h - 1].max():.2f}, "
+                  f"correction {np.nanmean(reg[k, h - 1] - blend[k, h - 1]):+.0f} km/s, obs {np.nanmean(Y[k, h - 1]):.0f} km/s, "
+                  f"max obs +-24 h {np.nanmax(np.r_[roll.reindex(tg).to_numpy(), -np.inf]):.0f} km/s")
 
 
 if __name__ == "__main__":

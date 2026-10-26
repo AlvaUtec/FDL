@@ -89,7 +89,7 @@ def assign_splits(t0, splits_cfg, horizon_h):
     return split
 
 
-def compression_features(frame, a):
+def compression_features(frame, a, relative=False):
     """Exp X3h ("si los vientos solares empujan"): a fast stream compresses the slow wind ahead of it
     (stream interaction region, SIR), so at L1 the density, the field and the total perpendicular
     pressure rise hours before the speed does (Jian et al. 2006 identify SIRs by the peak of
@@ -108,7 +108,8 @@ def compression_features(frame, a):
     W = {"lpt": _Win(lg(pt)), "lpd": _Win(lg(pdyn)), "lN": _Win(lg(N)), "B": _Win(B)}
     m3 = {k: w.mean(a, 3) for k, w in W.items()}
     for k, lab in (("lpt", "logPt"), ("lpd", "logPdyn")):
-        out.append((m3[k], f"{lab}_3h"))
+        # relative (X3i): the level as deviation from its trailing 27-day mean, scale-free like log N
+        out.append((m3[k] - W[k].mean(a, ROT) if relative else m3[k], f"{lab}_3h"))
         for h in (6, 12, 24):
             out.append((m3[k] - W[k].mean(a - h, 3), f"{lab}_rise{h}h"))
     out.append((m3["lpt"] - W["lpt"].mean(a, 168), "logPt_vs_7d"))
@@ -126,6 +127,12 @@ def build(frame, cfg):
     H, lag, every = dcfg["horizon_h"], dcfg["availability_lag_h"], dcfg["issue_every_h"]
     ch = channel_matrix(frame)
     T = len(frame)
+    rel = dcfg.get("density_relative", False)
+    if rel:
+        # Exp X3i (26 Oct): the ACE RTSW density scale drifts by +-40 % across the years (OMNI comparison,
+        # X10), so log N enters as its deviation from the trailing 27-day mean (rows <= t only): every
+        # N feature (last value, 6 h means, one rotation before) and the NN channel become scale-free.
+        ch[:, 1] = ch[:, 1] - _Win(ch[:, 1]).mean(np.arange(T), ROT)
     v = ch[:, 0]
     vf, vlast = causal_ffill(v, limit=72)
     filled = {c: causal_ffill(ch[:, j], limit=24)[0] for j, c in enumerate(CHANNELS)}
@@ -165,7 +172,7 @@ def build(frame, cfg):
     if "src_omni" in frame.columns:                  # Exp X10: 1 in the OMNI era (always 0 live)
         add(frame["src_omni"].to_numpy(np.float32)[a], "omni_era")
     if dcfg.get("compression", False):               # Exp X3h: "si los vientos solares empujan"
-        for x, name in compression_features(frame, a):
+        for x, name in compression_features(frame, a, relative=rel):
             add(x, name)
 
     X = np.stack(cols, axis=1)

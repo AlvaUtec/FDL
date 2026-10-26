@@ -97,3 +97,23 @@ def test_regime_loader_reproduces_training(tmp_path):
     P, E = Regime(tmp_path, H).predict(X, base)
     np.testing.assert_allclose(P, P0, atol=1e-6)
     np.testing.assert_allclose(E, E0, atol=1e-3)
+
+
+def test_keep_restores_only_kept_columns():
+    """rtsw fill (task 30): with keep=("V",) the hidden hour keeps its speed and loses N, T, Bt, Bz."""
+    fr = _frame()
+    t0 = _t0s(fr, 2)
+    lag = CFG["dataset"]["availability_lag_h"]
+    live = LF.features_at(fr, t0, CFG, hide_h=1, keep=("V",))
+    for j, t in enumerate(t0):
+        f2 = fr.copy()
+        p = f2.index.get_loc(t)
+        f2.iloc[p - lag, 1:] = np.nan                                   # N T Bt Bz of the hidden hour
+        ds, _ = D.build(f2, CFG, positions=[p])
+        np.testing.assert_allclose(live["X"][j], ds["X_tab"][0], rtol=1e-5, atol=1e-4, equal_nan=True)
+    noisy = LF.features_at(fr, t0, CFG, hide_h=1, keep=("V",), noise={"V": 5.0})
+    names = live["names"]
+    v0 = fr["V"].to_numpy()[fr.index.get_loc(t0[0]) - lag]
+    if np.isfinite(v0):
+        d = noisy["X"][0, names.index("V_lag0")] - live["X"][0, names.index("V_lag0")]
+        assert 0 < abs(d) < 30

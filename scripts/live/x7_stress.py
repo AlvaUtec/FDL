@@ -10,6 +10,9 @@ Variants (each compared with "ideal" = everything available, as in training):
   ace_hide<g>    the g hours before the last usable ACE row are missing at t0. g = 1 is the live
                  situation without the rtsw fill (the sohoftp row t appears at ~t + 1 h 17 min, so at t0
                  the last row is t0 - 2 h); larger g = an ACE gap that reaches t0
+  ace_fill[_v<sd>]  task 30: the hidden last hour rebuilt from the rtsw 1-minute feed, which (F0, 19 Oct)
+                 carries only speed and |B|: V and Bt kept (V + Gaussian error of sd km/s for a partial
+                 hour), N, T and Bz of that hour missing
   lag2           models retrained with availability_lag_h = 2 (v4h_lag2 + x3h_kmunet_lag2 [+ its regime]),
                  weights and lambda re-chosen on validation: the alternative to ace_hide1
   img_stale<s>   AIA images s hours older than now allowed (availability_min + s h; the 14 h max age
@@ -47,7 +50,8 @@ from swp.live.models import run_models  # noqa: E402
 from swp.paths import DATA, RESULTS  # noqa: E402
 from swp.runs import load_cfg, run_dir  # noqa: E402
 
-ALL = ["ideal", "ace_hide1", "ace_hide2", "ace_hide6", "ace_hide12", "ace_hide24", "lag2",
+ALL = ["ideal", "ace_hide1", "ace_hide2", "ace_hide6", "ace_hide12", "ace_hide24", "ace_fill", "ace_fill_v5",
+       "ace_fill_v10", "lag2",
        "img_stale6", "img_stale12", "img_stale24", "noimg_v4h", "noimg_impute", "noimg_reginsitu",
        "nohmi_impute", "nohmi_nomag"]
 
@@ -123,13 +127,15 @@ def main():
     frame = load_frame(cA["data"])
     cache = {}
 
-    def insitu(hide):
-        if hide not in cache:
+    def insitu(hide, keep=(), sd=0.0):
+        key = (hide, tuple(keep), sd)
+        if key not in cache:
             t = time.time()
-            cache[hide] = features_at(frame, t0, cA, hide_h=hide)
-            assert cache[hide]["names"] == namesA
-            print(f"  in-situ features, hide {hide} h: {time.time() - t:.0f} s", flush=True)
-        return cache[hide]
+            cache[key] = features_at(frame, t0, cA, hide_h=hide, keep=keep, noise={"V": sd} if sd else None)
+            assert cache[key]["names"] == namesA
+            print(f"  in-situ features, hide {hide} h, keep {list(keep)}, V error sd {sd}: {time.time() - t:.0f} s",
+                  flush=True)
+        return cache[key]
 
     def members(f, XB):
         """Predictions of every member for in-situ features f and the full x3h matrix XB."""
@@ -175,6 +181,10 @@ def main():
         try:
             if v.startswith("ace_hide"):
                 f = insitu(int(v[len("ace_hide"):]))
+                P[v] = candidate(members(f, with_insitu(f)))
+            elif v.startswith("ace_fill"):
+                sd = float(v.split("_v")[1]) if "_v" in v else 0.0
+                f = insitu(1, keep=("V", "Bt"), sd=sd)
                 P[v] = candidate(members(f, with_insitu(f)))
             elif v.startswith("img_stale"):
                 from swp.features import aia
@@ -253,7 +263,8 @@ def main():
 
     # paired comparisons on the same (t0, lead) pairs
     pairs = [(v, "ideal") for v in P if v != "ideal"]
-    extra = [("lag2", "ace_hide1"), ("noimg_impute", "noimg_v4h"), ("noimg_reginsitu", "noimg_v4h"),
+    extra = [("lag2", "ace_hide1"), ("ace_fill", "ace_hide1"), ("ace_fill_v5", "ace_hide1"),
+             ("ace_fill_v10", "ace_hide1"), ("ace_fill", "lag2"), ("ace_fill_v10", "lag2"), ("noimg_impute", "noimg_v4h"), ("noimg_reginsitu", "noimg_v4h"),
              ("nohmi_nomag", "nohmi_impute"), ("img_stale24", "noimg_v4h")]
     pairs += [p for p in extra if p[0] in P and p[1] in P]
     rows, blocks = [], []

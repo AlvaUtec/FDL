@@ -26,13 +26,16 @@ def insitu_cfg(cfg):
     return c
 
 
-def features_at(frame, t0, cfg, hide_h=0, seq_hours=168):
+def features_at(frame, t0, cfg, hide_h=0, seq_hours=168, keep=(), noise=None, seed=0):
     """In-situ features for the issue times t0 (iterable of timestamps / ns ints).
 
     frame   hourly frame (time index labelled at the start of the hour, columns V N T Bt Bz [+ src_omni])
     cfg     run config (dataset.availability_lag_h, compression, ...); image blocks are ignored
     hide_h  extra hours blanked before the last usable row (0 = as in training; 1 = the live ACE latency
             without the rtsw fill; more = an ACE gap that reaches t0)
+    keep    columns that stay available in the hidden hours (task 30, rtsw fill: e.g. ("V", "Bt") when the
+            1-minute feed only carries speed and |B|); the other columns of those hours are missing
+    noise   {column: sd} Gaussian error added to the kept values (reconstruction from a partial hour)
     Returns dict: X (n, F) float32, names, base (n,), channels (n, seq_hours, C) float32 = the CNN window
     ending at the last row the model treats as usable (t0 - lag), with blanked rows as NaN, t0 (n,) int64 ns.
     Raises if the frame does not reach HIST_H hours before a t0.
@@ -51,7 +54,14 @@ def features_at(frame, t0, cfg, hide_h=0, seq_hours=168):
             raise ValueError(f"frame starts less than {HIST_H} h before {idx[p]}")
         sl = frame.iloc[lo:p + 1].copy()
         cut = len(sl) - 1 - lag - hide_h            # last usable row of the slice
+        kept = sl.iloc[cut + 1:cut + 1 + hide_h][list(keep)].copy() if keep and hide_h else None
         sl.iloc[cut + 1:, :] = np.nan
+        if kept is not None:
+            for col, sd in (noise or {}).items():
+                if col in kept:
+                    r = np.random.default_rng([seed, int(p)]).normal(0.0, sd, len(kept))
+                    kept[col] = (kept[col].to_numpy(np.float64) + r).astype(kept[col].dtype)
+            sl.loc[kept.index, kept.columns] = kept
         fut = pd.DataFrame(np.nan, columns=sl.columns,
                            index=pd.date_range(sl.index[-1] + pd.Timedelta(hours=1), periods=H, freq="1h",
                                                unit="ns", name=sl.index.name))

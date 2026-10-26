@@ -321,7 +321,7 @@ def regime_events(a, Y, t0, rows, Rreg, blend, reg, thr=550.0, p_alarm=0.5, lead
     (alarm = p >= p_alarm, event = V >= thr) per test block, false alarms split into timing errors (fast wind
     observed within +-24 h of the target hour) and no arrival, and the false-alarm episodes of the blocks
     where the regime loses the most."""
-    from swp.eval.metrics import BLOCK_ORIGIN, block_index, timse
+    from swp.eval.metrics import BLOCK_ORIGIN, block_index, timse, timse_weights
     obs = pd.Series(Y[:, 0], index=t0 + pd.Timedelta(hours=1))
     obs = obs[~obs.index.duplicated()].sort_index().asfreq("1h")
     roll = obs.rolling(49, center=True, min_periods=1).max()          # max V within +-24 h
@@ -353,6 +353,43 @@ def regime_events(a, Y, t0, rows, Rreg, blend, reg, thr=550.0, p_alarm=0.5, lead
         hit, fa, ft, mi = (int(T[f"{k}{h}"].sum()) for k in ("hit", "FA", "FAtime", "miss"))
         print(f"  lead {h:2d} h: POD {hit / max(hit + mi, 1):.2f}  FAR {fa / max(hit + fa, 1):.2f}  "
               f"false alarms {fa} ({ft / max(fa, 1):.0%} timing errors, {1 - ft / max(fa, 1):.0%} no fast wind within 24 h)")
+    # exact decomposition (26 Oct): TIMSE of a block = mean(w_i e_i^2) with the block's own weights
+    # (timse_weights), so the change from the regime splits exactly into groups of pairs
+    pb = [(0, 0.1), (0.1, 0.3), (0.3, 0.5), (0.5, 1.01)]
+    vb = [(0, 450), (450, 550), (550, 1e4)]
+    dec = []
+    for i in np.unique(b[rows]):
+        r = rows & (b == i)
+        y, pr, bl, rg = Y[r].ravel(), P[r].ravel(), blend[r].ravel(), reg[r].ravel()
+        m = np.isfinite(y) & np.isfinite(bl) & np.isfinite(rg) & np.isfinite(pr)
+        y, pr, bl, rg = y[m], pr[m], bl[m], rg[m]
+        if not y.size:
+            continue
+        w = timse_weights(y, "unique")
+        base_t = np.mean(w * (bl - y) ** 2)
+        d = w * ((rg - y) ** 2 - (bl - y) ** 2) / y.size / base_t      # per-pair share of the relative change
+        row = {"block_start": (o + pd.Timedelta(days=a.block_days * int(i))).date(), "total": d.sum(),
+               "check": np.mean(w * (rg - y) ** 2) / base_t - 1}
+        for lo_, hi_ in pb:
+            k = (pr >= lo_) & (pr < hi_)
+            row[f"p{lo_:.1f}-{min(hi_, 1):.1f}"] = d[k].sum()
+            row[f"corr_p{lo_:.1f}"] = float(np.mean(rg[k] - bl[k])) if k.any() else np.nan
+        for lo_, hi_ in vb:
+            k = (y >= lo_) & (y < hi_)
+            row[f"V{lo_:.0f}-{hi_:.0f}" if hi_ < 1e4 else f"V>={lo_:.0f}"] = d[k].sum()
+        dec.append(row)
+    Dd = pd.DataFrame(dec)
+    pcols = [c for c in Dd if c.startswith("p")]
+    vcols = [c for c in Dd if c.startswith("V")]
+    ccols = [c for c in Dd if c.startswith("corr_p")]
+    print("\nexact split of the regime's TIMSE change per test block (share of the blend's TIMSE; negative = helps;"
+          " each group of columns sums to 'total'; 'check' = change recomputed directly):")
+    print("  by detector probability p of the pair:")
+    print((Dd[["block_start", "total", "check"] + pcols].set_index("block_start") * 100).round(2).to_string())
+    print("  mean correction (regime - blend, km/s) in each p group:")
+    print(Dd[["block_start"] + ccols].set_index("block_start").round(1).to_string())
+    print("  by observed speed V of the pair:")
+    print((Dd[["block_start", "total"] + vcols].set_index("block_start") * 100).round(2).to_string())
     h = 48
     worst = T.sort_values("reg_vs_blend", ascending=False).head(3)
     print(f"\nfalse-alarm episodes at lead {h} h in the 3 blocks where the regime loses most (t0 runs with p >= {p_alarm} "

@@ -122,7 +122,10 @@ def compression_features(frame, a, relative=False):
     return [(np.asarray(x, np.float32), n) for x, n in out]
 
 
-def build(frame, cfg):
+def build(frame, cfg, positions=None):
+    """positions (optional, 26 Oct): row indices of `frame` to use as issue times instead of every
+    `issue_every_h` hours (swp.live builds one t0 at a time from a trailing slice). The frame must hold
+    at least `first` rows before each position and `horizon_h` rows after it (NaN is fine)."""
     dcfg = cfg["dataset"]
     H, lag, every = dcfg["horizon_h"], dcfg["availability_lag_h"], dcfg["issue_every_h"]
     ch = channel_matrix(frame)
@@ -139,7 +142,12 @@ def build(frame, cfg):
     W = {c: _Win(ch[:, j]) for j, c in enumerate(CHANNELS)}
 
     first = 2 * ROT + 24 + lag
-    pos = np.arange(first, T - H, every)
+    if positions is None:
+        pos = np.arange(first, T - H, every)
+    else:
+        pos = np.asarray(positions, dtype=np.int64)
+        if len(pos) and (pos.min() < first or pos.max() >= T - H):
+            raise ValueError(f"positions must lie in [{first}, {T - H}); got {pos.min()}..{pos.max()}")
     a = pos - lag                                    # last usable row
     cols, names = [], []
 
@@ -182,7 +190,7 @@ def build(frame, cfg):
     base = np.where(np.isfinite(base), base, fallback)
     base = np.where(np.isfinite(base), base, 430.0).astype(np.float32)
     t0 = frame.index[pos].as_unit("ns")          # pandas 3 may use us/s resolution; store ns
-    split = assign_splits(t0, cfg["splits"], H)
+    split = assign_splits(t0, cfg["splits"], H) if cfg.get("splits") else np.full(len(t0), -1, np.int8)
     extra = {}
     if cfg.get("surya"):                           # optional solar features from the Surya model
         from ..paths import RESULTS

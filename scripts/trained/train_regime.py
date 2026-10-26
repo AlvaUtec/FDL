@@ -11,6 +11,10 @@ Saved as predictions "regime_p" (p, 0-1) and "regime_expert" (km/s) of that run,
 blend_runs.py --regime, which uses  y' = blend + lambda * p * (expert - blend)  with lambda per lead
 band chosen on validation (lambda = 0: no change; 1: the mixture (1 - p) blend + p expert).
 Prints the detector skill (AUC, Brier vs climatology) on validation and test.
+Models are saved for live use (26 Oct, X7 / container): models/regime/detector_lead_XX.json (XGBoost, with
+the best iteration stored as attribute) and models/regime/expert.npz (per-lead Ridge as plain arrays: median,
+mean and sd of the preprocessing, coefficients, intercepts; no sklearn pickle). swp.live.models.Regime loads
+them and reproduces regime_p / regime_expert exactly.
 
     python scripts/trained/train_regime.py --config configs/trained_x3h_kmunet.yaml
 """
@@ -52,6 +56,11 @@ params = {"objective": "binary:logistic", "eval_metric": "logloss", "tree_method
           "nthread": nthread}
 alphas = cfg["models"]["ridge"]["alphas"]
 logs = []
+out = sub(cfg, "models", "regime")
+F = X.shape[1]
+EXP = {"med": np.full((H, F), np.nan, np.float64), "mu": np.full((H, F), np.nan, np.float64),
+       "sd": np.full((H, F), np.nan, np.float64), "coef": np.zeros((H, F), np.float64),
+       "intercept": np.zeros(H, np.float64), "alpha": np.full(H, np.nan)}
 print(f"regime submodel: {len(leads)} leads, detector V >= {a.thr:.0f}, expert on V >= {a.expert_thr:.0f}, "
       f"device {dev}, train {len(tr)} / val {len(va)} rows", flush=True)
 for k in leads:
@@ -63,6 +72,8 @@ for k in leads:
     b = xgb.train(params, dtr, num_boost_round=2000, evals=[(dva, "val")], early_stopping_rounds=100,
                   verbose_eval=False)
     P[:, k - 1] = b.predict(dall, iteration_range=(0, b.best_iteration + 1))
+    b.set_attr(best_iteration=str(b.best_iteration))
+    b.save_model(out / f"detector_lead_{k:02d}.json")
     # expert: Ridge on the fast-wind rows only
     etr, eva = mtr[y[mtr] >= a.expert_thr], mva[y[mva] >= a.expert_thr]
     pre = Preproc().fit(X[etr])
@@ -75,6 +86,8 @@ for k in leads:
         if best is None or err < best[0]:
             best = (err, al, m)
     E[:, k - 1] = base + best[2].predict(pre.transform(X))
+    EXP["med"][k - 1], EXP["mu"][k - 1], EXP["sd"][k - 1] = pre.med, pre.mu, pre.sd
+    EXP["coef"][k - 1], EXP["intercept"][k - 1], EXP["alpha"][k - 1] = best[2].coef_, best[2].intercept_, best[1]
     logs.append({"lead": k, "best_iteration": int(b.best_iteration), "val_logloss": float(b.best_score),
                  "expert_alpha": best[1], "n_expert_train": int(len(etr)), "pos_rate_train": float((y[mtr] >= a.thr).mean()),
                  "seconds": round(time.time() - t, 1)})
@@ -105,7 +118,7 @@ for name, A in (("regime_p", P), ("regime_expert", E)):
     f = sub(cfg, "predictions", name) / "shard_000.parquet"
     df.to_parquet(f, index=False)
     print("wrote", f)
-out = sub(cfg, "models", "regime")
-json.dump({"thr": a.thr, "expert_thr": a.expert_thr, "leads": logs}, open(out / "log.json", "w"), indent=1)
+np.savez(out / "expert.npz", **EXP)
+json.dump({"thr": a.thr, "expert_thr": a.expert_thr, "feature_names": meta["feature_names"], "leads": logs}, open(out / "log.json", "w"), indent=1)
 R.to_csv(out / "detector_skill.csv", index=False)
 print("->", out)

@@ -56,6 +56,13 @@ def main():
     ap.add_argument("--a", required=True, help="reference config.yaml:model")
     ap.add_argument("--b", required=True, help="candidate config.yaml:model")
     ap.add_argument("--c", default=None, help="optional third member config.yaml:model (weights on the simplex)")
+    ap.add_argument("--d", default=None, help="optional fourth member (stacking, 26 Oct; use --grid 0.1 with four)")
+    ap.add_argument("--smooth", action="store_true",
+                    help="(two members) also weights that vary linearly with the lead, w_A(h) from w_A(1) to w_A(72), "
+                         "both chosen on validation over all leads at once (model '+lin', compared with the banded blend)")
+    ap.add_argument("--alt-pair-regime", action="store_true",
+                    help="with --regime and --alt-pair: apply the regime (own lambda on validation) to the alt-pair blends "
+                         "too and compare main+reg with alt+reg (full systems)")
     ap.add_argument("--calib", action="store_true",
                     help="Exp X6-lite: also an affine calibration of the blend per lead band, y' = y + a + (b - 1)(y - 400), "
                          "a and b chosen on validation by TIMSE_90d (the blend weights come first)")
@@ -92,7 +99,7 @@ def main():
     a = ap.parse_args()
 
     acfg, amodel, aname = spec(a.a)
-    specs = [spec(x) for x in [a.a, a.b] + ([a.c] if a.c else [])]
+    specs = [spec(x) for x in [a.a, a.b] + ([a.c] if a.c else []) + ([a.d] if a.d else [])]
     names = [n for _, _, n in specs]
     ds, ameta = D.load(run_dir(acfg) / "dataset")
     Y = np.asarray(ds["Y"], np.float64)
@@ -111,12 +118,18 @@ def main():
 
     def fit_weights(Ms, names_):
         """Weights per lead band on validation (TIMSE_90d); prints the members and the chosen weights."""
-        if len(Ms) == 2:
-            combos = [(w, round(1 - w, 4)) for w in g]
-        else:                                                         # weights on the simplex
-            combos = [(wa, wb, round(1 - wa - wb, 4)) for wa in g for wb in g if wa + wb <= 1 + 1e-9]
+        K = int(round(1 / a.grid))
+
+        def comps(n, k):                                              # all ways to split k steps among n members
+            if n == 1:
+                yield (k,)
+                return
+            for i in range(k + 1):
+                for rest in comps(n - 1, k - i):
+                    yield (i,) + rest
+        combos = [tuple(round(x / K, 4) for x in c) for c in comps(len(Ms), K)]   # weights on the simplex
         W = np.zeros((len(Ms), H))
-        print("members: " + "   ".join(f"{k} = {n}" for k, n in zip("ABC", names_)) +
+        print("members: " + "   ".join(f"{k} = {n}" for k, n in zip("ABCD", names_)) +
               "   blend = sum of w_k * member_k, weights chosen on validation (TIMSE_90d)")
         Mv = [x[val] for x in Ms]
         for lo, hi in bands:
@@ -129,7 +142,7 @@ def main():
             w = [float(x) for x in best[2:].split("/")]
             W[:, sl] = np.array(w)[:, None]
             single = "  ".join(f"{k} {scores[lab(tuple(1.0 if j == i else 0.0 for j in range(len(Ms))))]:8.1f}"
-                               for i, k in enumerate("ABC"[:len(Ms)]))
+                               for i, k in enumerate("ABCD"[:len(Ms)]))
             print(f"  leads {lo:2d}-{hi:2d}: val TIMSE_90d  {single}  best w = {'/'.join(f'{x:.2f}' for x in w)} -> "
                   f"{scores[best]:8.1f}")
         return W
@@ -215,20 +228,27 @@ def main():
             v_final = timse90(Yv[:, sl], {"x": apply(par, gv, bvs)}, tv, None, a.block_days)["x"]
             print(f"  leads {lo:2d}-{hi:2d}: " + "  ".join(f"T{g + 1}: a {par[g][0]:+d} b {par[g][1]:.2f}" for g in range(3))
                   + f"  -> val TIMSE_90d {v_final:8.1f}")
-    if a.regime:                                                      # Exp X3e-2 (25 Oct)
-        lam_grid = [x for x in (0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0) if x <= a.regime_max + 1e-9]
-        reg = blend.copy()
-        pv, ev, bvv = Rreg[0][val], Rreg[1][val], blend[val]
-        print("regime: y' = blend + lambda * p * (expert - blend), lambda per band on validation (TIMSE_90d):")
+    lam_grid = [x for x in (0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0) if x <= a.regime_max + 1e-9]
+
+    def fit_regime(bl, label):
+        """y' = bl + lambda * p * (expert - bl), lambda per band chosen on validation (TIMSE_90d)."""
+        out_ = bl.copy()
+        pv_, ev_, bv_ = Rreg[0][val], Rreg[1][val], bl[val]
+        print(f"regime on {label}: y' = blend + lambda * p * (expert - blend), lambda per band on validation (TIMSE_90d):")
         for lo, hi in bands:
             sl = slice(lo - 1, hi)
-            P = {f"l{lam:.2f}": bvv[:, sl] + lam * pv[:, sl] * (ev[:, sl] - bvv[:, sl]) for lam in lam_grid}
+            P = {f"l{lam:.2f}": bv_[:, sl] + lam * pv_[:, sl] * (ev_[:, sl] - bv_[:, sl]) for lam in lam_grid}
             sc = timse90(Yv[:, sl], P, tv, None, a.block_days).to_dict()
             best = min(sc, key=sc.get)
             lam = float(best[1:])
-            reg[:, sl] = blend[:, sl] + lam * Rreg[0][:, sl] * (Rreg[1][:, sl] - blend[:, sl])
+            out_[:, sl] = bl[:, sl] + lam * Rreg[0][:, sl] * (Rreg[1][:, sl] - bl[:, sl])
             print(f"  leads {lo:2d}-{hi:2d}: lambda = {lam:.2f}  val TIMSE_90d {sc['l0.00']:8.1f} -> {sc[best]:8.1f}  "
                   f"(lambda 1: {sc.get('l1.00', float('nan')):8.1f})")
+        return out_
+
+    if a.regime:                                                      # Exp X3e-2 (25 Oct)
+        reg = fit_regime(blend, name)
+        pv, ev, bvv = Rreg[0][val], Rreg[1][val], blend[val]
         if a.regime_gate:                                             # against false alarms (26 Oct)
             gate = lambda p, pm: np.clip((p - pm) / (1 - pm), 0, 1)  # noqa: E731
             regG = blend.copy()
@@ -264,7 +284,30 @@ def main():
         alt_blends["blend[" + amodel + "|" + n + "]"] = Wa[0][None, :] * M[0] + Wa[1][None, :] * x
     for pr, mp in zip(pairs_alt, Mpair):
         Wa = fit_weights(mp, [pr[0][2], pr[1][2]])
-        alt_blends["blend[" + pr[0][2] + "|" + pr[1][2] + "]"] = Wa[0][None, :] * mp[0] + Wa[1][None, :] * mp[1]
+        an = "blend[" + pr[0][2] + "|" + pr[1][2] + "]"
+        alt_blends[an] = Wa[0][None, :] * mp[0] + Wa[1][None, :] * mp[1]
+        if a.regime and a.alt_pair_regime:
+            alt_blends[an + "+reg"] = fit_regime(alt_blends[an], an)
+    if a.smooth and len(M) == 2:                                      # (5) weights linear in the lead (26 Oct)
+        hh = (np.arange(1, H + 1) - 1) / (H - 1)
+        Mv0, Mv1 = M[0][val], M[1][val]
+        P, par = {}, {}
+        for w1 in g:
+            for w72 in g:
+                k = f"s{w1:.2f}/{w72:.2f}"
+                par[k] = (w1, w72)
+                wa = w1 + (w72 - w1) * hh
+                P[k] = wa[None, :] * Mv0 + (1 - wa)[None, :] * Mv1
+        sc = {}
+        keys = list(P)
+        for i in range(0, len(keys), 40):
+            sc.update(timse90(Yv, {k: P[k] for k in keys[i:i + 40]}, tv, None, a.block_days).to_dict())
+        w1, w72 = par[min(sc, key=sc.get)]
+        wa = w1 + (w72 - w1) * hh
+        alt_blends[name + "+lin"] = wa[None, :] * M[0] + (1 - wa)[None, :] * M[1]
+        banded = timse90(Yv, {"b": blend[val]}, tv, None, a.block_days)["b"]
+        print(f"smooth weights: w_A(h) linear from {w1:.2f} (1 h) to {w72:.2f} (72 h); val TIMSE_90d all leads "
+              f"{sc[min(sc, key=sc.get)]:8.1f} (banded blend {banded:8.1f})")
     out = []
     per_block = {}
     splits = ["test"] + (["holdout"] if a.holdout else [])
@@ -279,7 +322,9 @@ def main():
             if leads is None and (spl == "holdout" or a.blocks):
                 per_block[spl] = tab
             pairs = [(name, n) for n in names] + [(n, aname) for n in names[1:]] + \
-                [(name, n) for n in alt_blends if not n.endswith(("+cal", "+calS", "+reg", "+regG"))] + \
+                [(name, n) for n in alt_blends if not n.endswith(("+cal", "+calS", "+reg", "+regG", "+lin"))] + \
+                [(name + "+reg", n) for n in alt_blends if n.endswith("+reg") and n != name + "+reg"] + \
+                ([(name + "+lin", name)] if name + "+lin" in alt_blends else []) + \
                 ([(name + "+reg", name), (name + "+reg", aname)] if a.regime else []) + \
                 ([(name + "+regG", name), (name + "+regG", name + "+reg")] if a.regime and a.regime_gate else []) + \
                 ([(name + "+cal", name), (name + "+cal", aname)] if a.calib else []) + \

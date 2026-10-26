@@ -68,6 +68,9 @@ def main():
                          "(train_regime.py): y' = blend + lambda * p * (expert - blend), lambda per band on validation")
     ap.add_argument("--regime-max", type=float, default=2.0, help="largest lambda tried (1 = plain mixture of experts)")
     ap.add_argument("--blocks", action="store_true", help="also print the test split block by block")
+    ap.add_argument("--regime-gate", action="store_true",
+                    help="also a gated version against false alarms: the correction uses g = clip((p - p_min)/(1 - p_min), 0, 1) "
+                         "instead of p, with p_min and lambda per band chosen on validation (model '+regG')")
     ap.add_argument("--alt-pair", action="append", default=[],
                     help="'cfgA.yaml:model,cfgB.yaml:model': another two-member blend with its own validation weights "
                          "(on the main run's validation rows), compared with the main blend, e.g. the old candidate (X9)")
@@ -222,9 +225,32 @@ def main():
             reg[:, sl] = blend[:, sl] + lam * Rreg[0][:, sl] * (Rreg[1][:, sl] - blend[:, sl])
             print(f"  leads {lo:2d}-{hi:2d}: lambda = {lam:.2f}  val TIMSE_90d {sc['l0.00']:8.1f} -> {sc[best]:8.1f}  "
                   f"(lambda 1: {sc.get('l1.00', float('nan')):8.1f})")
+        if a.regime_gate:                                             # against false alarms (26 Oct)
+            gate = lambda p, pm: np.clip((p - pm) / (1 - pm), 0, 1)  # noqa: E731
+            regG = blend.copy()
+            print("gated regime: g = clip((p - p_min) / (1 - p_min), 0, 1), lambda and p_min per band on validation:")
+            for lo, hi in bands:
+                sl = slice(lo - 1, hi)
+                P, par = {}, {}
+                for lam in lam_grid:
+                    for pm in (0.0, 0.1, 0.2, 0.3, 0.4, 0.5):
+                        k = f"l{lam:.2f}p{pm:.1f}"
+                        par[k] = (lam, pm)
+                        P[k] = bvv[:, sl] + lam * gate(pv[:, sl], pm) * (ev[:, sl] - bvv[:, sl])
+                sc = {}
+                keys = list(P)
+                for i in range(0, len(keys), 40):
+                    sc.update(timse90(Yv[:, sl], {k: P[k] for k in keys[i:i + 40]}, tv, None, a.block_days).to_dict())
+                best = min(sc, key=sc.get)
+                lam, pm = par[best]
+                regG[:, sl] = blend[:, sl] + lam * gate(Rreg[0][:, sl], pm) * (Rreg[1][:, sl] - blend[:, sl])
+                print(f"  leads {lo:2d}-{hi:2d}: lambda = {lam:.2f}, p_min = {pm:.1f}  val TIMSE_90d {sc['l0.00p0.0']:8.1f} -> "
+                      f"{sc[best]:8.1f}")
     alt_blends = {}
     if a.regime:
         alt_blends[name + "+reg"] = reg
+    if a.regime and a.regime_gate:
+        alt_blends[name + "+regG"] = regG
     if a.calib:
         alt_blends[name + "+cal"] = cal
     if a.calib_state:
@@ -249,8 +275,9 @@ def main():
             if leads is None and (spl == "holdout" or a.blocks):
                 per_block[spl] = tab
             pairs = [(name, n) for n in names] + [(n, aname) for n in names[1:]] + \
-                [(name, n) for n in alt_blends if not n.endswith(("+cal", "+calS", "+reg"))] + \
+                [(name, n) for n in alt_blends if not n.endswith(("+cal", "+calS", "+reg", "+regG"))] + \
                 ([(name + "+reg", name), (name + "+reg", aname)] if a.regime else []) + \
+                ([(name + "+regG", name), (name + "+regG", name + "+reg")] if a.regime and a.regime_gate else []) + \
                 ([(name + "+cal", name), (name + "+cal", aname)] if a.calib else []) + \
                 ([(name + "+calS", name), (name + "+calS", name + "+cal"), (name + "+calS", aname)] if a.calib_state else [])
             for cand, ref in pairs:

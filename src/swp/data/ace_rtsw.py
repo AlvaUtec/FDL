@@ -26,8 +26,11 @@ MISSING = {"Np": -9999.9, "Vp": -9999.9, "Tp": -1.0e5,
 _ISSUED = re.compile(r"^:Issued:\s+(\d{4}) (\w{3}) (\d{2}) (\d{4}) UT")
 
 
-def parse_rtsw_file(path, product):
-    """Parse one monthly file -> (DataFrame indexed by UTC hour, issued datetime|None)."""
+def parse_rtsw_file(path, product, status_max=0):
+    """Parse one monthly file -> (DataFrame indexed by UTC hour, issued datetime|None).
+    status_max: keep the values of rows with status S <= status_max (0 = nominal only, the default and what
+    every run before 27 Oct used; 8 = also the "bad data record" rows 1-8 that still carry values, ~12 % of
+    the hours in 2021-2025; status 9 = no data is always missing)."""
     cols = PRODUCTS[product]
     rows, issued = [], None
     for line in Path(path).read_text(errors="replace").splitlines():
@@ -44,8 +47,8 @@ def parse_rtsw_file(path, product):
     for c in cols[1:]:
         df.loc[np.isclose(df[c], MISSING[c]), c] = np.nan
     s = cols[0]
-    bad = df[s] != 0
-    df.loc[bad, cols[1:]] = np.nan          # keep only nominal records
+    bad = df[s] > status_max
+    df.loc[bad, cols[1:]] = np.nan          # default: keep only nominal records
     df[s] = df[s].astype("int8")
     return df, issued
 
@@ -65,7 +68,7 @@ def download_month(year, month, product, out_dir, retries=3, timeout=30):
             time.sleep(1 + k)
 
 
-def load_rtsw(rtsw_dir, products=("swepam", "mag")):
+def load_rtsw(rtsw_dir, products=("swepam", "mag"), status_max=0):
     """Concatenate all monthly files in rtsw_dir into one hourly DataFrame.
 
     Adds column `issued_<product>` with each row's file publication time.
@@ -75,7 +78,7 @@ def load_rtsw(rtsw_dir, products=("swepam", "mag")):
     for p in products:
         parts = []
         for f in sorted(rtsw_dir.glob(f"*_ace_{p}_1h.txt")):
-            df, issued = parse_rtsw_file(f, p)
+            df, issued = parse_rtsw_file(f, p, status_max)
             df[f"issued_{p}"] = pd.Timestamp(issued) if issued else pd.NaT
             parts.append(df)
         if parts:

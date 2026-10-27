@@ -17,7 +17,8 @@ CHANNELS = ["V", "N", "T", "Bt", "Bz"]
 def load_frame(data_cfg, source=None):
     source = source or data_cfg["source"]
     if source == "ace_rtsw":
-        d = load_rtsw(DATA / data_cfg["rtsw_dir"], products=("swepam", "mag"))
+        # data.status_max (27 Oct): 0 = nominal hours only (default), 8 = also status 1-8 rows with values
+        d = load_rtsw(DATA / data_cfg["rtsw_dir"], products=("swepam", "mag"), status_max=data_cfg.get("status_max", 0))
         out = pd.DataFrame({"V": d["Vp"], "N": d["Np"], "T": d["Tp"], "Bt": d["Bt"], "Bz": d["Bz_gsm"]})
     elif source == "omni+ace_rtsw":
         # Exp X10: OMNI2 hourly before data_cfg["omni_until"] (default 2000-01-01, where v4 training starts),

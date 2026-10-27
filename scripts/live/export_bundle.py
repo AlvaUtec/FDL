@@ -44,10 +44,12 @@ SYSTEMS = {   # name -> runs and the weights / lambda chosen on validation (blen
 }
 RULES = {
     "bands": [[1, 24], [25, 48], [49, 72]],
-    "ace_pub_delay_min": 77,        # sohoftp hourly row t appears at ~t + 1 h 17 min (F0, probe 26 Oct)
+    "ace_pub_delay_min": 77,        # sohoftp hourly row t appears at ~t + 1 h 17 min (F0, probe 26 Oct); a file
+                                    # issued by t0 is used whole (swp.live.ace.published_rows, 27 Oct)
+    "ace_status_max": 0,            # = data.status_max of the training runs (0: nominal rows only)
     "gap_systems": [[12, "lag13"], [6, "lag7"]],   # ACE speed missing >= g hours before t0 - 1 h -> system
     "image_shift_h": [0, 6, 12, 24],               # X7: an image up to 24 h older beats dropping the images
-    "rtsw": {"fill_hours": 24, "margin_min": 10, "min_minutes": 30, "sources": ["ACE", "SOLAR1", "IMAP"]},
+    "rtsw": {"fill_hours": 24, "margin_min": 15, "min_minutes": 30, "sources": ["ACE", "SOLAR1", "IMAP"]},
     "clip_kms": [200.0, 1500.0],
     "constant_kms": 420.0,
 }

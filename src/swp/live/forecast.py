@@ -169,7 +169,15 @@ def persistence(frame, t0, max_age_h=72):
     return np.full(H, float(v.iloc[-1]))
 
 
-def forecast(t0, bundle, work_dir, source="live", archive=None, ace_rule="live", get=None):
+def merge_rules(rules, override):
+    """Rules of the bundle updated with `override` (dicts merged one level deep), e.g. {"rtsw": {"margin_min": 15}}."""
+    out = json.loads(json.dumps(rules))
+    for k, v in (override or {}).items():
+        out[k] = {**out[k], **v} if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
+def forecast(t0, bundle, work_dir, source="live", archive=None, ace_rule="live", get=None, rules_override=None):
     """Returns (72 values, diag). archive (source='archive'): {'frame': hourly ACE frame, 'table': prepared
     CH table} from the local data (swp.data.frame.load_frame, swp.features.aia.load_table)."""
     t_start = time.time()
@@ -178,7 +186,7 @@ def forecast(t0, bundle, work_dir, source="live", archive=None, ace_rule="live",
     work = Path(work_dir)
     work.mkdir(parents=True, exist_ok=True)
     get = get or default_get
-    rules = bundle.rules
+    rules = merge_rules(bundle.rules, rules_override)
     diag = {"t0": t0.strftime("%Y-%m-%dT%H:%M:%SZ"), "source": source, "errors": []}
     bands = [tuple(b) for b in rules.get("bands", BL.BANDS)]
 
@@ -190,7 +198,8 @@ def forecast(t0, bundle, work_dir, source="live", archive=None, ace_rule="live",
     frame = None
     try:
         if source == "live":
-            frame, rep = ACE.live_frame(t0, work / "ace", rules.get("ace_pub_delay_min", 77), get=get)
+            frame, rep = ACE.live_frame(t0, work / "ace", rules.get("ace_pub_delay_min", 77), get=get,
+                                        status_max=rules.get("ace_status_max", 0))
         else:
             lag = bundle.cfg(bundle.systems["cand"]["ensemble"])["dataset"]["availability_lag_h"]
             frame = ACE.archive_frame(t0, archive["frame"], ace_rule, lag, rules.get("ace_pub_delay_min", 77))
@@ -208,7 +217,7 @@ def forecast(t0, bundle, work_dir, source="live", archive=None, ace_rule="live",
             after = min(pd.Timestamp(lp), pub_cut) if lp and r.get("only_unpublished", True) else \
                 (pub_cut if r.get("only_unpublished", True) else None)
             frame, fill_rep = RT.fill(frame, t0, wind, mag, after=after, fill_hours=r.get("fill_hours", 24),
-                                      margin_min=r.get("margin_min", 10), min_minutes=r.get("min_minutes", 30),
+                                      margin_min=r.get("margin_min", 15), min_minutes=r.get("min_minutes", 30),
                                       sources=tuple(r.get("sources", ["ACE", "SOLAR1", "IMAP"])),
                                       offsets=r.get("offsets"))
             diag["rtsw"] = {**frep, **fill_rep, "fill_after": str(after) if after is not None else None}
@@ -294,6 +303,7 @@ def main(argv=None):
     ap.add_argument("--diag", default=None)
     ap.add_argument("--source", default="live", choices=["live", "archive"])
     ap.add_argument("--ace-rule", default="live", choices=["live", "train"])
+    ap.add_argument("--rules", default=None, help='JSON merged into the bundle rules, e.g. \'{"rtsw": {"margin_min": 15}}\'')
     a = ap.parse_args(argv)
     if not a.t0:
         ap.error("--t0 (or $INFERENCE_TIMESTAMP) is required")
@@ -309,7 +319,8 @@ def main(argv=None):
         archive = {"frame": load_frame(cfg["data"]),
                    "table": AIA.load_table(DATA / acfg.get("dir", "ch_features"), acfg.get("drop_bad_quality", True))}
     try:
-        y, diag = forecast(a.t0, a.bundle, work, a.source, archive, a.ace_rule)
+        y, diag = forecast(a.t0, a.bundle, work, a.source, archive, a.ace_rule,
+                           rules_override=json.loads(a.rules) if a.rules else None)
     except Exception as e:  # noqa: BLE001  (last resort: never leave without a forecast)
         y = np.full(H, 420.0)
         diag = {"level": "constant (forecast crashed)", "errors": [f"{type(e).__name__}: {e}"]}

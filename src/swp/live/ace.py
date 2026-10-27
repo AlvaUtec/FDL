@@ -3,10 +3,13 @@
 Live: the monthly files of sohoftp (sdb/ace/monthly/YYYYMM_ace_{swepam,mag}_1h.txt) for the ~14 months
 before t0. Each file is rewritten every hour (~HH:17) and the row labelled t (mean of t .. t+59 min)
 appears at ~t + 1 h 17 min (F0, rtsw probe 26 Oct). The tournament rule is "the fetch may happen after t0;
-the information may not": a row is kept only if t + pub_delay <= t0 (default 77 min, so the last row is
-t0 - 2 h), even if the downloaded copy of the file was rewritten after t0 (row-level reading of the rule,
-asked to the organizers on 26 Oct). Archive: the same frame from the local monthly archive (replay /
-parity tests), with the same rule or the training assumption (last row t0 - lag).
+the information may not". Per downloaded file (27 Oct, probe: files are issued at ~HH:10, sometimes an hour
+is skipped): if its ":Issued:" time is <= t0 the copy is exactly what existed at t0 and all its rows are
+used; if it was rewritten after t0, a row is kept only if t + pub_delay <= t0 (default 77 min, so the last
+row is t0 - 2 h; row-level reading of the rule, asked to the organizers on 26 Oct). Archive: the same frame
+from the local monthly archive (replay / parity tests), with the same rule or the training assumption
+(last row t0 - lag). status_max: as swp.data.ace_rtsw.parse_rtsw_file (0 = nominal rows only, as training;
+8 only with models trained with data.status_max 8).
 """
 from datetime import timedelta
 from pathlib import Path
@@ -68,14 +71,29 @@ def hourly_index(t0, hours_before):
     return pd.date_range(t0 - pd.Timedelta(hours=hours_before), t0, freq="1h", unit="ns", name="time")
 
 
-def live_frame(t0, work_dir, pub_delay_min=77, n_months=HIST_MONTHS, get=_get):
+def published_rows(df, issued, t0, pub_delay_min=77):
+    """Bool mask of the rows of one parsed file that were public at t0: all rows (up to t0 - 1 h) if the
+    file was issued by t0, else the rows with label + pub_delay <= t0."""
+    t0 = pd.Timestamp(t0).tz_convert("UTC")
+    idx = pd.DatetimeIndex(df.index)
+    idx = idx.tz_localize("UTC") if idx.tz is None else idx.tz_convert("UTC")
+    if issued is not None:
+        iss = pd.Timestamp(issued)
+        iss = iss.tz_localize("UTC") if iss.tzinfo is None else iss.tz_convert("UTC")
+        if iss <= t0:
+            return np.asarray(idx <= t0 - pd.Timedelta(hours=1))
+    return np.asarray(idx + pd.Timedelta(minutes=pub_delay_min) <= t0)
+
+
+def live_frame(t0, work_dir, pub_delay_min=77, n_months=HIST_MONTHS, get=_get, status_max=0):
     """Download the monthly swepam + mag files and build the frame up to t0 (inclusive, blanked rows NaN).
     Returns (frame, report). A month that fails to download is reported and left missing."""
     t0 = pd.Timestamp(t0).tz_convert("UTC")
     work = Path(work_dir)
     work.mkdir(parents=True, exist_ok=True)
-    rep = {"files": [], "pub_delay_min": pub_delay_min}
+    rep = {"files": [], "pub_delay_min": pub_delay_min, "status_max": status_max}
     tabs = {"swepam": [], "mag": []}
+    pub_labels = []
     for m in months_back(t0, n_months):
         for prod in ("swepam", "mag"):
             name = f"{m.year:04d}{m.month:02d}_ace_{prod}_1h.txt"
@@ -84,9 +102,19 @@ def live_frame(t0, work_dir, pub_delay_min=77, n_months=HIST_MONTHS, get=_get):
                 data = get(f"{BASE_URL}/{name}")
                 p = work / name
                 p.write_bytes(data)
-                df, issued = parse_rtsw_file(p, prod)
+                df, issued = parse_rtsw_file(p, prod, status_max)
+                ok = published_rows(df, issued, t0, pub_delay_min)
+                if len(df):
+                    df = df.astype("float64")
+                    df.loc[~ok, :] = np.nan              # not public at t0 (row-level rule)
+                if prod == "swepam" and ok.any():        # last row public at t0, whatever its status
+                    pub_labels.append(pd.DatetimeIndex(df.index[ok]).max())
                 tabs[prod].append(df)
-                info.update(ok=True, rows=len(df), issued=str(issued) if issued else None)
+                iss = pd.Timestamp(issued) if issued else None
+                if iss is not None and iss.tzinfo is None:
+                    iss = iss.tz_localize("UTC")
+                info.update(ok=True, rows=len(df), issued=str(issued) if issued else None,
+                            issued_by_t0=bool(iss is not None and iss <= t0), rows_public=int(ok.sum()))
             except Exception as e:  # noqa: BLE001
                 info.update(ok=False, error=f"{type(e).__name__}: {e}"[:200])
             rep["files"].append(info)
@@ -97,13 +125,17 @@ def live_frame(t0, work_dir, pub_delay_min=77, n_months=HIST_MONTHS, get=_get):
     for d in (sw, mg):
         if len(d):
             d.index = pd.DatetimeIndex(d.index).tz_convert("UTC").as_unit("ns")
-    frame = apply_rule(to_frame(sw, mg, idx), t0, pub_delay_min)
+    frame = to_frame(sw, mg, idx)
+    frame.loc[frame.index > t0 - pd.Timedelta(hours=1), :] = np.nan
     rep.update(summary(frame, t0))
     # last hourly row NOAA had published at t0 (whatever its status): later hours may be rebuilt from rtsw;
-    # earlier missing ones (status 9 = no data, or status 1-8 = "bad data record", which our parser blanks)
-    # stay missing, because the models were trained with exactly those hours missing
-    pub = sw.index[sw.index + pd.Timedelta(minutes=pub_delay_min) <= t0] if len(sw) else []
-    rep["last_row_published"] = str(pub.max()) if len(pub) else None
+    # earlier missing ones (status 9 = no data, or status > status_max = "bad data record", which the parser
+    # blanks) stay missing, because the models were trained with exactly those hours missing
+    last = max(pub_labels) if pub_labels else None
+    if last is not None:
+        last = pd.Timestamp(last)
+        last = last.tz_localize("UTC") if last.tzinfo is None else last.tz_convert("UTC")
+    rep["last_row_published"] = str(last) if last is not None else None
     return frame, rep
 
 

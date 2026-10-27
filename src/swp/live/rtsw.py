@@ -5,7 +5,8 @@ services.swpc.noaa.gov/json/rtsw/rtsw_wind_1m.json and rtsw_mag_1m.json hold the
 data of several spacecraft (ACE, SOLAR1 = the active one since 2026, IMAP), ~5-10 min behind real time.
 NOAA's hourly product is the mean of the minutes of the hour, so the hour t0 - 1 h (published only at
 ~t0 + 17 min, too late) and any hour missing in the hourly files can be rebuilt as the mean of the minutes
-of that hour with time_tag <= t0 - margin (the publication delay of the feed). Only cells that are
+of that hour with time_tag <= t0 - margin (the publication delay of the feed: median 6.6 min, max 13.6 min in
+the probe of 26-27 Oct, so 15 min by default). Only cells that are
 missing in the hourly frame are filled; a cell needs >= min_minutes valid minutes from one spacecraft,
 taken in the priority order of `sources` (ACE first: it is the scored instrument). X7 (26 Oct): the filled
 last hour (V and Bt, the fields the feed carried in F0) recovers ~85 % of the cost of the missing hour on
@@ -36,7 +37,7 @@ def records(raw):
     return df
 
 
-def hourly(wind, mag, t0, fill_hours=24, margin_min=10, min_minutes=30, sources=("ACE", "SOLAR1", "IMAP"),
+def hourly(wind, mag, t0, fill_hours=24, margin_min=15, min_minutes=30, sources=("ACE", "SOLAR1", "IMAP"),
            offsets=None):
     """Hourly means for the hours t0 - fill_hours .. t0 - 1 h from the minutes published by t0 - margin.
     Returns (values DataFrame index = hour start, columns V N T Bt Bz; sources DataFrame of the same shape

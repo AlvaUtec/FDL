@@ -120,3 +120,53 @@ def test_rtsw_fill_only_after_the_last_published_row():
     out, rep = RT.fill(fr, T0, wind, None, after=T0 - pd.Timedelta(hours=2))
     assert out.at[T0 - pd.Timedelta(hours=1), "V"] == 450
     assert np.isnan(out.at[T0 - pd.Timedelta(hours=4), "V"]) and rep["filled"]["V"] == 1
+
+
+def _swepam_issued(issued, rows, status=None):
+    lines = [f":Issued: {issued:%Y %b %d %H%M} UT", "#  header"]
+    for i, (t, v) in enumerate(rows):
+        s = (status or {}).get(t, 0)
+        lines.append(f"{t:%Y %m %d  %H%M}   61355      0     {s}    5.0  {v:7.1f}   1.0e+05")
+    return ("\n".join(lines) + "\n").encode()
+
+
+def test_file_issued_by_t0_is_used_whole(tmp_path):
+    """27 Oct: a copy issued before t0 is exactly what existed at t0 -> every row counts, whatever the delay."""
+    hours = pd.date_range(T0 - pd.Timedelta(hours=30), T0 - pd.Timedelta(hours=2), freq="1h")
+    def get(url):
+        if "202611" in url and "swepam" in url:
+            return _swepam_issued(T0 - pd.Timedelta(minutes=50), [(t, 400.0) for t in hours])
+        raise RuntimeError("404")
+    fr, rep = ACE.live_frame(T0, tmp_path / "a", pub_delay_min=200, get=get)        # 200 min would drop 2 rows
+    assert np.isfinite(fr.at[T0 - pd.Timedelta(hours=2), "V"]) and rep["gap_h"] == 1
+    assert rep["last_row_published"] == str(T0 - pd.Timedelta(hours=2))
+    assert [f for f in rep["files"] if f.get("ok")][0]["issued_by_t0"] is True
+    # the same file rewritten after t0: back to the row rule
+    def get2(url):
+        if "202611" in url and "swepam" in url:
+            return _swepam_issued(T0 + pd.Timedelta(minutes=10), [(t, 400.0) for t in hours])
+        raise RuntimeError("404")
+    fr2, rep2 = ACE.live_frame(T0, tmp_path / "b", pub_delay_min=200, get=get2)
+    assert np.isnan(fr2.at[T0 - pd.Timedelta(hours=2), "V"]) and np.isnan(fr2.at[T0 - pd.Timedelta(hours=3), "V"])
+    assert np.isfinite(fr2.at[T0 - pd.Timedelta(hours=4), "V"])
+
+
+def test_status_max(tmp_path):
+    """status 1-8 rows keep their values only with status_max >= their status; 9 never (no values anyway)."""
+    from swp.data.ace_rtsw import parse_rtsw_file
+    hours = pd.date_range(T0 - pd.Timedelta(hours=5), T0 - pd.Timedelta(hours=2), freq="1h")
+    p = tmp_path / "202611_ace_swepam_1h.txt"
+    p.write_bytes(_swepam_issued(T0, [(t, 400.0 + i) for i, t in enumerate(hours)],
+                                 status={hours[1]: 1, hours[2]: 6}))
+    d0, _ = parse_rtsw_file(p, "swepam")
+    d8, _ = parse_rtsw_file(p, "swepam", status_max=8)
+    assert d0["Vp"].isna().sum() == 2 and d8["Vp"].isna().sum() == 0
+    assert d8.at[hours[2], "Vp"] == 402.0 and int(d8.at[hours[2], "S_swepam"]) == 6
+
+
+def test_merge_rules():
+    from swp.live.forecast import merge_rules
+    r = {"rtsw": {"margin_min": 10, "fill_hours": 24}, "clip_kms": [200, 1500]}
+    m = merge_rules(r, {"rtsw": {"margin_min": 15}, "ace_status_max": 8})
+    assert m["rtsw"] == {"margin_min": 15, "fill_hours": 24} and m["ace_status_max"] == 8
+    assert r["rtsw"]["margin_min"] == 10                                    # bundle rules untouched

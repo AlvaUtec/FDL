@@ -34,15 +34,18 @@ def load_table(root, drop_bad_quality=True):
     return prepare_table(df, drop_bad_quality)
 
 
-def prepare_table(df, drop_bad_quality=True):
+def prepare_table(df, drop_bad_quality=True, quality_ignore=0):
     """Rows of process_target outputs (+ target_utc, error) -> the sorted table build_features reads.
-    Used for the parquet archive and, live, for the targets processed in the container (swp.live)."""
+    Used for the parquet archive and, live, for the targets processed in the container (swp.live).
+    quality_ignore: QUALITY bits that do not make an image bad (live: the near-real-time flag of the NRT
+    images, swp.live.images.NRT_QUALITY_BITS; the final archive never has it)."""
     if "error" not in df:
         df = df.assign(error="")
     df = df[(df.error.fillna("") == "") & df.t_obs.notna() & (df.t_obs.astype(str) != "")]
     df = df.assign(t_obs=pd.to_datetime(df.t_obs, utc=True))
     if drop_bad_quality:
-        df = df[df.quality == 0]
+        q = pd.to_numeric(df.quality, errors="coerce").fillna(0).astype("int64")
+        df = df[(q & ~int(quality_ignore)) == 0]
     t = df.t_obs
     t = t.dt.tz_convert(None) if t.dt.tz is not None else t
     df = df.assign(_t=t.to_numpy().astype("datetime64[ns]").astype(np.int64))

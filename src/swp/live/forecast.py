@@ -129,7 +129,18 @@ def image_part(bundle, sysd, frame, t0, diag, table_fn):
         table = table_fn(shift, acfg)
         if table is None or not len(table) or "t_obs" not in table:
             continue
-        xa, na, has0 = image_features(t0, acfg, AIA.prepare_table(table) if "_t" not in table else table)
+        if "_t" not in table:                         # live rows: summary for the diagnostics, then prepare
+            from .images import NRT_QUALITY_BITS
+            diag.setdefault("image_rows", []).append({
+                "shift_h": shift, "n_rows": int(len(table)),
+                "n_errors": int((table.get("error", pd.Series("", index=table.index)).fillna("") != "").sum()),
+                "qualities": sorted({str(q) for q in table.get("quality", pd.Series(dtype=float)).dropna().unique()})[:10],
+                "kmunet_rows": int(table["kmunet_frac"].notna().sum()) if "kmunet_frac" in table else 0})
+            table = AIA.prepare_table(table, acfg.get("drop_bad_quality", True), quality_ignore=NRT_QUALITY_BITS)
+            diag["image_rows"][-1]["n_after_quality"] = int(len(table))
+            if not len(table):
+                continue
+        xa, na, has0 = image_features(t0, acfg, table)
         if has0:
             break
     else:
@@ -223,7 +234,7 @@ def forecast(t0, bundle, work_dir, source="live", archive=None, ace_rule="live",
                 return archive["table"]
             from .images import target_rows
             rows, log = target_rows(t0, acfg, work / "images", get, shift_h=0, cache=cache)
-            diag.setdefault("image_log", []).extend(log[-40:])
+            diag["image_log"] = log[-120:]
             return pd.DataFrame(rows) if rows else None
         try:
             ip = image_part(bundle, sysd, frame, t0, diag, table_fn)

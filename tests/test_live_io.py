@@ -87,3 +87,24 @@ def test_slots_before():
     assert [x.strftime("%d %H:%M") for x in s] == ["11 05:40", "10 23:40", "10 17:40"]
     s = slots_before(pd.Timestamp("2026-11-11T05:39:00Z"), 1)
     assert s[0].strftime("%d %H:%M") == "10 23:40"
+
+
+def test_rtsw_fill_into_float32_frame():
+    """Live frames are float32: pandas 3 refused writing a float64 mean into them (live test 27 Oct)."""
+    idx = ACE.hourly_index(T0, 48)
+    fr = pd.DataFrame({"V": 400.0, "N": 5.0, "T": 1e5, "Bt": 5.0, "Bz": 0.0}, index=idx).astype("float32")
+    fr.loc[fr.index >= T0 - pd.Timedelta(hours=1), :] = np.nan
+    wind = _feed({"ACE": 339.3540425531915}, "proton_speed", T0 + pd.Timedelta(minutes=3))
+    out, rep = RT.fill(fr, T0, wind, None)
+    assert out.dtypes.eq("float32").all() and rep["filled"]["V"] == 1
+    assert abs(out.at[T0 - pd.Timedelta(hours=1), "V"] - 339.354) < 1e-3
+
+
+def test_quality_mask_ignores_only_the_nrt_bit():
+    from swp.features.aia import prepare_table
+    from swp.live.images import NRT_QUALITY_BITS, quality_ok
+    df = pd.DataFrame({"t_obs": ["2026-10-26T23:39:05Z", "2026-10-26T17:39:05Z", "2026-10-26T11:39:05Z"],
+                       "quality": [float(NRT_QUALITY_BITS), float(NRT_QUALITY_BITS | 4), 0.0], "error": ""})
+    assert len(prepare_table(df)) == 1                                      # archive behaviour unchanged
+    assert len(prepare_table(df, quality_ignore=NRT_QUALITY_BITS)) == 2
+    assert quality_ok(NRT_QUALITY_BITS) and not quality_ok(NRT_QUALITY_BITS | 4) and quality_ok(0)

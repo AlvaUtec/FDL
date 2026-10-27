@@ -73,7 +73,8 @@ def fill(frame, t0, wind, mag, **kw):
     """Fill the missing cells of `frame` (hourly, V N T Bt Bz) for the last fill_hours hours before t0.
     Returns (filled frame, report)."""
     vals, srcs = hourly(wind, mag, t0, **kw)
-    out = frame.copy()
+    dtypes = frame.dtypes.to_dict()
+    out = frame.astype("float64")              # pandas 3 refuses lossy float64 -> float32 cell writes
     rep = {"filled": {}, "sources": {}}
     for col in vals.columns:
         if col not in out:
@@ -87,7 +88,7 @@ def fill(frame, t0, wind, mag, **kw):
     last = pd.Timestamp(t0).tz_convert("UTC") - pd.Timedelta(hours=1)
     rep["last_hour_V"] = float(out.at[last, "V"]) if last in out.index and np.isfinite(out.at[last, "V"]) else None
     rep["last_hour_V_source"] = srcs.at[last, "V"] if last in srcs.index else ""
-    return out, rep
+    return out.astype(dtypes), rep
 
 
 def fetch(get):

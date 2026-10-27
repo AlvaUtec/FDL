@@ -22,6 +22,14 @@ SLOT_MIN = 40
 _NAME = re.compile(r'href="(AIA(\d{8})_(\d{4}|\d{6})_(\d{4})\.fits)"')
 _HMI = re.compile(r'href="(hmi\.M_720s(?:_nrt)?\.(\d{8})_(\d{6})_TAI\.fits)"')
 _DATE = re.compile(rb"DATE\s*=\s*'([^']+)'")
+NRT_QUALITY_BITS = 1 << 30      # QUALITY bit set on near-real-time images (to be confirmed on the live headers)
+
+
+def quality_ok(q, ignore=NRT_QUALITY_BITS):
+    try:
+        return (int(float(q or 0)) & ~ignore) == 0
+    except (TypeError, ValueError):
+        return False
 
 
 def slots_before(cutoff, n=3):
@@ -165,7 +173,7 @@ def target_rows(t0, acfg, work_dir, get, shift_h=0, with_hmi=True, process=None,
                 continue
             tobs = pd.Timestamp(r["t_obs"]).tz_localize("UTC") if pd.Timestamp(r["t_obs"]).tzinfo is None \
                 else pd.Timestamp(r["t_obs"]).tz_convert("UTC")
-            if tobs <= cutoff and cutoff - tobs <= max_age and float(r.get("quality", 0) or 0) == 0:
+            if tobs <= cutoff and cutoff - tobs <= max_age and quality_ok(r.get("quality")):
                 break
     return list(cache.values()), f.log
 

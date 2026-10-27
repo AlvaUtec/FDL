@@ -31,7 +31,16 @@ def load_table(root, drop_bad_quality=True):
     if not files:
         raise FileNotFoundError(f"no CH feature files in {root} (run scripts/aia/extract_features.py)")
     df = pd.concat([pd.read_parquet(f) for f in files], ignore_index=True)
-    df = df[(df.error == "") & df.t_obs.notna()]
+    return prepare_table(df, drop_bad_quality)
+
+
+def prepare_table(df, drop_bad_quality=True):
+    """Rows of process_target outputs (+ target_utc, error) -> the sorted table build_features reads.
+    Used for the parquet archive and, live, for the targets processed in the container (swp.live)."""
+    if "error" not in df:
+        df = df.assign(error="")
+    df = df[(df.error.fillna("") == "") & df.t_obs.notna() & (df.t_obs.astype(str) != "")]
+    df = df.assign(t_obs=pd.to_datetime(df.t_obs, utc=True))
     if drop_bad_quality:
         df = df[df.quality == 0]
     t = df.t_obs
@@ -157,17 +166,19 @@ def cm_modified(df, ex, t0, avail, offsets_days, kind, max_gap_h=6.0, lat_sigma=
     return out, names
 
 
-def build_features(t0_ns, acfg, data_root):
+def build_features(t0_ns, acfg, data_root, table=None):
     """t0_ns: int64 ns issue times. Returns (X (N, F) float32 with NaN where no image, names, info).
     acfg.ch_lags (default true): per-extractor features at lags_days. acfg.cmt: {offsets_days, omega,
     max_gap_h}: central-meridian timeline per extractor (cm_timeline, Exp X3d-A); cmt.modifiers
-    ([lat, absB], lat_sigma): area x hole property at CM passage (cm_modified, Exp X3c)."""
+    ([lat, absB], lat_sigma): area x hole property at CM passage (cm_modified, Exp X3c).
+    table: an already prepared table (prepare_table) instead of reading data_root (live use)."""
     exs = acfg.get("extractors", ["kmunet", "ca", "chm", "vote"])
     lags = acfg.get("lags_days", [0, 1, 2, 3, 4, 5, 6, 27])
     avail = int(acfg.get("availability_min", 18) * 60 * 10**9)
     max_age = int(acfg.get("max_age_h", 14) * 3600 * 10**9)
     day = 86400 * 10**9
-    df = load_table(Path(data_root) / acfg.get("dir", "ch_features"), acfg.get("drop_bad_quality", True))
+    df = table if table is not None else load_table(Path(data_root) / acfg.get("dir", "ch_features"),
+                                                    acfg.get("drop_bad_quality", True))
     t0 = np.asarray(t0_ns, dtype=np.int64)
     cols, names, info = [], [], {"n_targets": int(len(df))}
     ch_lags = acfg.get("ch_lags", True)

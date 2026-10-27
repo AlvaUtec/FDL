@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""A2 (26 Oct): copy everything the live forecast needs into one bundle directory and measure it.
+"""A2 (26 Oct, updated 26 Oct night): copy everything the live forecast needs into one bundle directory.
 
-Bundle layout (what the container copies to /app/bundle):
-    candidate.json             blend weights and regime lambda per lead band, fallback rules, run names
+Bundle layout (the container copies it to /app/bundle; swp.live.forecast reads it):
+    candidate.json             systems (runs, blend weights and regime lambda per lead band) and live rules
     manifest.json              every file with size and md5, git commit, package versions, creation time
     runs/<run>/config.yaml     the run config (features are rebuilt from it live)
     runs/<run>/feature_names.json
-    runs/<run>/models/...      ridge/model.joblib, xgb/lead_XX.json, nn/seed*.pt, regime/*
+    runs/<run>/models/...      ridge/model.joblib, xgb/lead_XX.ubj, nn/seed*.pt, regime/*
     unet/unet.pt               the kmunet U-Net (coronal-hole maps from AIA 193/211)
-Prints the size per part and of a zip of the whole bundle (the submission ZIP limit is 500 MiB).
+Systems (decisions of 26 Oct, X7 / X7b): "cand" = the candidate (v4h + x3h + regime); "lag7" (and with
+--with-lag13 "lag13") = models trained for an ACE gap of 6 (12) hours reaching t0, used only then. No
+x3h_nomag: without HMI the magnetic features are left empty (X7: same score). --xgb-format ubj stores the
+XGBoost models as UBJSON (checked to predict exactly like the JSON originals; not smaller in a quick test,
+the zip compresses JSON ~3x anyway).
 
-    python scripts/live/export_bundle.py --out $SWP_RESULTS/bundle/candidate_v1
+    python scripts/live/export_bundle.py --out $SWP_RESULTS/bundle/candidate_v2 [--with-lag13]
 """
 import argparse
 import hashlib
@@ -22,16 +26,30 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
+import numpy as np
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 
 from swp.paths import RESULTS  # noqa: E402
 from swp.runs import load_cfg, run_dir  # noqa: E402
 
-RUNS = {  # run config -> model families the live forecast uses
-    "configs/trained_v4h_insitu.yaml": ["ridge", "xgb", "nn"],
-    "configs/trained_x3h_kmunet.yaml": ["ridge", "regime"],
-    "configs/trained_x3h_kmunet_nomag.yaml": ["ridge"],
+SYSTEMS = {   # name -> runs and the weights / lambda chosen on validation (blend_runs.py, x7b_gaps.py)
+    "cand": {"ensemble": "v4h_insitu", "image_ridge": "x3h_kmunet", "regime": "x3h_kmunet",
+             "w_ensemble": [0.80, 0.55, 0.50], "lambda": [0.75, 1.00, 1.00]},
+    "lag7": {"ensemble": "v4h_lag7", "image_ridge": "x3h_kmunet_lag7", "regime": "x3h_kmunet_lag7",
+             "w_ensemble": [0.70, 0.55, 0.50], "lambda": [1.00, 1.00, 1.00]},
+    "lag13": {"ensemble": "v4h_lag13", "image_ridge": "x3h_kmunet_lag13", "regime": "x3h_kmunet_lag13",
+              "w_ensemble": [0.60, 0.50, 0.50], "lambda": [1.00, 1.00, 1.00]},
+}
+RULES = {
+    "bands": [[1, 24], [25, 48], [49, 72]],
+    "ace_pub_delay_min": 77,        # sohoftp hourly row t appears at ~t + 1 h 17 min (F0, probe 26 Oct)
+    "gap_systems": [[12, "lag13"], [6, "lag7"]],   # ACE speed missing >= g hours before t0 - 1 h -> system
+    "image_shift_h": [0, 6, 12, 24],               # X7: an image up to 24 h older beats dropping the images
+    "rtsw": {"fill_hours": 24, "margin_min": 10, "min_minutes": 30, "sources": ["ACE", "SOLAR1", "IMAP"]},
+    "clip_kms": [200.0, 1500.0],
+    "constant_kms": 420.0,
 }
 FILES = {"ridge": ["model.joblib"], "xgb": ["lead_*.json"], "nn": ["seed*.pt"],
          "regime": ["detector_lead_*.json", "expert.npz", "log.json"]}
@@ -55,53 +73,88 @@ def versions():
     return out
 
 
+def copy_xgb(src_files, dst, fmt, X):
+    """Copy XGBoost boosters, converting to UBJSON; returns the max |difference| of the predictions of the
+    converted model vs the original on rows X (should be 0)."""
+    import xgboost as xgb
+    worst = 0.0
+    for f in src_files:
+        if fmt == "json" or f.suffix != ".json":
+            shutil.copy(f, dst / f.name)
+            continue
+        b = xgb.Booster()
+        b.load_model(f)
+        out = dst / (f.stem + ".ubj")
+        b.save_model(out)
+        if X is not None and f.stem.endswith(("_01", "_72")):
+            c = xgb.Booster()
+            c.load_model(out)
+            d = xgb.DMatrix(X)
+            worst = max(worst, float(np.abs(b.predict(d) - c.predict(d)).max()))
+            if b.attr("best_iteration") != c.attr("best_iteration"):
+                raise RuntimeError(f"{out}: best_iteration attribute lost")
+    return worst
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--out", default=str(RESULTS / "bundle" / "candidate_v1"))
+    ap.add_argument("--out", default=str(RESULTS / "bundle" / "candidate_v2"))
     ap.add_argument("--unet", default=str(RESULTS / "km_unet" / "unet.pt"))
-    ap.add_argument("--w", default="0.80,0.55,0.50")
-    ap.add_argument("--lam", default="0.75,1.00,1.00")
+    ap.add_argument("--with-lag13", action="store_true")
+    ap.add_argument("--xgb-format", default="json", choices=["ubj", "json"])
     a = ap.parse_args()
     out = Path(a.out)
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
+    systems = {k: v for k, v in SYSTEMS.items() if k != "lag13" or a.with_lag13}
+    need = {}                                          # run -> model families
+    for s in systems.values():
+        need.setdefault(s["ensemble"], set()).update({"ridge", "xgb", "nn"})
+        need.setdefault(s["image_ridge"], set()).add("ridge")
+        need.setdefault(s["regime"], set()).add("regime")
     sizes, man = {}, []
-    names = {}
-    for cpath, fams in RUNS.items():
-        cfg = load_cfg(ROOT / cpath)
-        rd, name = run_dir(cfg), cfg["run_name"]
-        names[cpath] = name
+    from swp.features import dataset as D
+    for name, fams in need.items():
+        cpath = ROOT / "configs" / f"trained_{name}.yaml"
+        cfg = load_cfg(cpath)
+        rd = run_dir(cfg)
+        assert cfg["run_name"] == name, (cpath, cfg["run_name"])
         dst = out / "runs" / name
         dst.mkdir(parents=True)
-        shutil.copy(ROOT / cpath, dst / "config.yaml")
+        shutil.copy(cpath, dst / "config.yaml")
         meta = json.load(open(rd / "dataset" / "meta.json"))
         json.dump(meta["feature_names"], open(dst / "feature_names.json", "w"))
-        for fam in fams:
+        X = None
+        for fam in sorted(fams):
             src = rd / "models" / fam
             files = sorted(f for pat in FILES[fam] for f in src.glob(pat))
             if not files:
                 raise FileNotFoundError(f"{name}: no {fam} models in {src}")
             (dst / "models" / fam).mkdir(parents=True)
-            for f in files:
-                shutil.copy(f, dst / "models" / fam / f.name)
-            sizes[f"{name}/{fam}"] = sum(f.stat().st_size for f in files)
-    if not Path(a.unet).exists():
-        raise FileNotFoundError(a.unet)
+            if fam in ("xgb", "regime"):
+                if X is None:
+                    ds, _ = D.load(rd / "dataset")
+                    X = np.asarray(ds["X_tab"][:500], np.float32)
+                diff = copy_xgb([f for f in files if f.suffix == ".json" and f.name != "log.json"],
+                                dst / "models" / fam, a.xgb_format, X)
+                for f in files:
+                    if f.suffix != ".json" or f.name == "log.json":
+                        shutil.copy(f, dst / "models" / fam / f.name)
+                print(f"  {name}/{fam}: {a.xgb_format}, max |pred diff| vs original {diff:.3g}")
+            else:
+                for f in files:
+                    shutil.copy(f, dst / "models" / fam / f.name)
+            sizes[f"{name}/{fam}"] = sum(f.stat().st_size for f in (dst / "models" / fam).iterdir())
     (out / "unet").mkdir()
     shutil.copy(a.unet, out / "unet" / "unet.pt")
-    sizes["unet"] = Path(a.unet).stat().st_size
-    fl = lambda s: [float(x) for x in s.split(",")]  # noqa: E731
-    cand = {
-        "created_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "bands": [[1, 24], [25, 48], [49, 72]],
-        "ensemble": {"run": names["configs/trained_v4h_insitu.yaml"], "members": ["ridge", "xgb", "nn"]},
-        "image_ridge": {"run": names["configs/trained_x3h_kmunet.yaml"], "model": "ridge"},
-        "image_ridge_nomag": {"run": names["configs/trained_x3h_kmunet_nomag.yaml"], "model": "ridge"},
-        "regime": {"run": names["configs/trained_x3h_kmunet.yaml"], "model": "regime"},
-        "w_ensemble": fl(a.w), "lambda": fl(a.lam),
-        "rules": {"hmi_max_age_h": 7, "note": "fallback order and image age limits are set by X7 (scripts/live/x7_stress.py)"},
-    }
+    if Path(a.unet + ".json").exists():                 # architecture (base, depth) read by aia.unet.load_model
+        shutil.copy(a.unet + ".json", out / "unet" / "unet.pt.json")
+    sizes["unet"] = sum(f.stat().st_size for f in (out / "unet").iterdir())
+    rules = dict(RULES)
+    rules["gap_systems"] = [g for g in RULES["gap_systems"] if g[1] in systems]
+    cand = {"created_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "systems": systems, "default_system": "cand", "rules": rules}
     json.dump(cand, open(out / "candidate.json", "w"), indent=1)
     for f in sorted(out.rglob("*")):
         if f.is_file():
@@ -124,7 +177,7 @@ def main():
     total = sum(m["bytes"] for m in man)
     print(f"  {'total (uncompressed)':32s} {total / MiB:8.1f}")
     print(f"  {'zip':32s} {zpath.stat().st_size / MiB:8.1f}   (submission ZIP limit 500 MiB, with code)")
-    print("package versions:", json.dumps(versions()))
+    print("systems:", ", ".join(systems), "| package versions:", json.dumps(versions()))
     print("->", out, "and", zpath)
 
 

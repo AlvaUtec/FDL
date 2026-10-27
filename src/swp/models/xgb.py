@@ -35,7 +35,8 @@ class XGBForecaster:
         self.boosters = {}
         for k in range(1, horizon_h + 1):
             b = xgb.Booster()
-            b.load_model(self.dir / f"lead_{k:02d}.json")
+            f = self.dir / f"lead_{k:02d}.json"
+            b.load_model(f if f.exists() else f.with_suffix(".ubj"))      # .ubj: compact copy in the live bundle
             b.set_param({"device": "cpu", "nthread": 0})
             self.boosters[k] = b
 

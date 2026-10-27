@@ -1,0 +1,310 @@
+"""Stage B (26 Oct): the live forecast for one issue time t0, from a bundle (scripts/live/export_bundle.py).
+
+    python -m swp.live.forecast --t0 20261111T060000Z --bundle /app/bundle --work "$RUN_DIR" \
+        --out "$RUN_DIR/forecast.json" --diag "$RUN_DIR/diag.json"
+
+Steps (every one guarded; the forecast always has 72 finite values):
+  1. ACE hourly (sohoftp monthly files, ~14 months) with the publication rule: row t used only if
+     t + 77 min <= t0 (swp.live.ace).
+  2. Missing hours of the last 24 h (always the hour t0 - 1 h) rebuilt from the SWPC 1-minute feed with
+     minutes published before t0 (swp.live.rtsw).
+  3. System by the ACE gap that reaches t0 (X7b): speed missing >= 12 h -> lag13, >= 6 h -> lag7 (if they
+     are in the bundle), else the candidate.
+  4. In-situ features with the training code (swp.live.features.features_at); ensemble of Ridge + XGBoost +
+     NN (mean of the members that work).
+  5. AIA 193 / 211 (+ HMI) targets like the training archive (swp.live.images), coronal-hole features;
+     if the newest image is missing, images up to 6 / 12 / 24 h older (X7: still better than none); no
+     HMI -> magnetic features empty (X7: same score). Image Ridge, blend per lead band, regime correction.
+  6. Fallbacks: no images -> ensemble alone; no ensemble -> persistence of the last valid speed (<= 72 h);
+     nothing -> constant. Non-finite leads are replaced by the next level; values clipped to a physical range.
+--source archive replays a past t0 from the local archive (Engaging) to check parity with the stored
+predictions (scripts/live/replay.py); --ace-rule train uses the training assumption (last row t0 - 1 h).
+"""
+import argparse
+import json
+import os
+import sys
+import time
+import traceback
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import yaml
+
+from . import ace as ACE
+from . import blend as BL
+from . import rtsw as RT
+from .features import features_at
+from .models import run_models
+
+H = 72
+
+
+def parse_t0(s):
+    """'20261111T060000Z' (platform format), any ISO time, or 'latest' (the last 6-hourly cycle) -> UTC Timestamp."""
+    s = str(s).strip()
+    if s == "latest":
+        now = pd.Timestamp.now(tz="UTC")
+        return now.floor("h") - pd.Timedelta(hours=now.hour % 6)
+    try:
+        t = pd.Timestamp(pd.to_datetime(s, format="%Y%m%dT%H%M%SZ", utc=True))
+    except ValueError:
+        t = pd.Timestamp(s)
+        t = t.tz_localize("UTC") if t.tzinfo is None else t.tz_convert("UTC")
+    return t
+
+
+class Bundle:
+    def __init__(self, root):
+        self.root = Path(root)
+        self.cand = json.load(open(self.root / "candidate.json"))
+        self.rules, self.systems = self.cand["rules"], self.cand["systems"]
+        self._cfg, self._names, self._models = {}, {}, {}
+        unet = self.root / "unet" / "unet.pt"
+        if unet.exists():
+            os.environ.setdefault("SWP_KMUNET", str(unet))
+
+    def cfg(self, run):
+        if run not in self._cfg:
+            c = yaml.safe_load(open(self.root / "runs" / run / "config.yaml"))
+            c.pop("models_file", None)                  # tuned hyperparameters: not needed for inference
+            self._cfg[run] = c
+        return self._cfg[run]
+
+    def names(self, run):
+        if run not in self._names:
+            self._names[run] = json.load(open(self.root / "runs" / run / "feature_names.json"))
+        return self._names[run]
+
+    def models(self, run, fams):
+        key = (run, tuple(fams))
+        if key not in self._models:
+            self._models[key] = run_models(self.root / "runs" / run, fams, H)
+        return self._models[key]
+
+
+def default_get(url, timeout=30, tries=3):
+    return ACE._get(url, timeout=timeout, tries=tries)
+
+
+def choose_system(bundle, gap_h):
+    for g, name in sorted(bundle.rules.get("gap_systems", []), key=lambda x: -x[0]):
+        if gap_h >= g and name in bundle.systems:
+            return name
+    return bundle.cand.get("default_system", "cand")
+
+
+def ensemble(bundle, run, frame, t0, diag):
+    cfg = bundle.cfg(run)
+    f = features_at(frame, [t0], cfg)
+    if f["names"] != bundle.names(run):
+        raise ValueError(f"{run}: in-situ feature names differ from the bundle")
+    mods = bundle.models(run, ("ridge", "xgb", "nn"))
+    preds, errs = [], {}
+    for fam, m in mods.items():
+        try:
+            p = m.predict(f["X"], f["base"], f["channels"]) if fam == "nn" else m.predict(f["X"], f["base"])
+            p = np.asarray(p, np.float64)[0]
+            if np.isfinite(p).all():
+                preds.append(p)
+            else:
+                errs[fam] = "non-finite"
+        except Exception as e:  # noqa: BLE001
+            errs[fam] = f"{type(e).__name__}: {e}"[:200]
+    diag["ensemble_members"] = {"ok": [k for k in mods if k not in errs], "errors": errs}
+    if not preds:
+        raise RuntimeError("no ensemble member worked")
+    return np.mean(preds, axis=0), f
+
+
+def image_part(bundle, sysd, frame, t0, diag, table_fn):
+    """x3h Ridge and regime predictions for t0, or None. table_fn(shift_h) -> prepared image table."""
+    from ..features import aia as AIA
+    from .images import image_features
+    run_b, run_r = sysd["image_ridge"], sysd["regime"]
+    cfgB = bundle.cfg(run_b)
+    for shift in bundle.rules.get("image_shift_h", [0]):
+        acfg = dict(cfgB["aia"], availability_min=cfgB["aia"].get("availability_min", 18) + 60 * shift)
+        table = table_fn(shift, acfg)
+        if table is None or not len(table) or "t_obs" not in table:
+            continue
+        xa, na, has0 = image_features(t0, acfg, AIA.prepare_table(table) if "_t" not in table else table)
+        if has0:
+            break
+    else:
+        diag["images"] = {"used": False}
+        return None
+    fB = features_at(frame, [t0], cfgB)
+    X = np.concatenate([fB["X"][0], xa])[None, :].astype(np.float32)
+    if fB["names"] + na != bundle.names(run_b):
+        raise ValueError(f"{run_b}: feature names differ from the bundle")
+    mag = [i for i, n in enumerate(na) if "_br_mean" in n or "_imbalance" in n]
+    diag["images"] = {"used": True, "shift_h": shift, "image_features_finite": float(np.isfinite(xa).mean()),
+                      "hmi_features_finite": float(np.isfinite(xa[mag]).mean()) if mag else None}
+    rb = np.asarray(bundle.models(run_b, ("ridge",))["ridge"].predict(X, fB["base"]), np.float64)[0]
+    if run_r != run_b:
+        raise ValueError("regime must use the image Ridge's features")
+    p, e = bundle.models(run_r, ("regime",))["regime"].predict(X, fB["base"])
+    return rb, np.asarray(p, np.float64)[0], np.asarray(e, np.float64)[0]
+
+
+def persistence(frame, t0, max_age_h=72):
+    if frame is None:
+        return None
+    v = frame["V"][frame.index <= t0 - pd.Timedelta(hours=1)].dropna()
+    if not len(v) or (t0 - v.index[-1]) > pd.Timedelta(hours=max_age_h):
+        return None
+    return np.full(H, float(v.iloc[-1]))
+
+
+def forecast(t0, bundle, work_dir, source="live", archive=None, ace_rule="live", get=None):
+    """Returns (72 values, diag). archive (source='archive'): {'frame': hourly ACE frame, 'table': prepared
+    CH table} from the local data (swp.data.frame.load_frame, swp.features.aia.load_table)."""
+    t_start = time.time()
+    t0 = parse_t0(t0)
+    bundle = bundle if isinstance(bundle, Bundle) else Bundle(bundle)
+    work = Path(work_dir)
+    work.mkdir(parents=True, exist_ok=True)
+    get = get or default_get
+    rules = bundle.rules
+    diag = {"t0": t0.strftime("%Y-%m-%dT%H:%M:%SZ"), "source": source, "errors": []}
+    bands = [tuple(b) for b in rules.get("bands", BL.BANDS)]
+
+    def err(step, e):
+        diag["errors"].append({"step": step, "error": f"{type(e).__name__}: {e}"[:300],
+                               "trace": traceback.format_exc(limit=3)[-600:]})
+
+    # 1-2. ACE with the publication rule, then the rtsw fill
+    frame = None
+    try:
+        if source == "live":
+            frame, rep = ACE.live_frame(t0, work / "ace", rules.get("ace_pub_delay_min", 77), get=get)
+        else:
+            lag = bundle.cfg(bundle.systems["cand"]["ensemble"])["dataset"]["availability_lag_h"]
+            frame = ACE.archive_frame(t0, archive["frame"], ace_rule, lag, rules.get("ace_pub_delay_min", 77))
+            rep = ACE.summary(frame, t0)
+        diag["ace"] = rep
+    except Exception as e:  # noqa: BLE001
+        err("ace", e)
+    if frame is not None and source == "live" and rules.get("rtsw"):
+        try:
+            r = rules["rtsw"]
+            wind, mag, frep = RT.fetch(get)
+            frame, fill_rep = RT.fill(frame, t0, wind, mag, fill_hours=r.get("fill_hours", 24),
+                                      margin_min=r.get("margin_min", 10), min_minutes=r.get("min_minutes", 30),
+                                      sources=tuple(r.get("sources", ["ACE", "SOLAR1", "IMAP"])),
+                                      offsets=r.get("offsets"))
+            diag["rtsw"] = {**frep, **fill_rep}
+        except Exception as e:  # noqa: BLE001
+            err("rtsw", e)
+
+    # 3. system by the ACE gap
+    gap = ACE.gap_hours(frame, t0) if frame is not None else 10**6
+    name = choose_system(bundle, gap)
+    sysd = bundle.systems[name]
+    diag.update(gap_h=gap, system=name, ace_missing_72h=bool(gap >= 72))
+
+    # 4. ensemble
+    ens = None
+    if frame is not None:
+        try:
+            ens, _ = ensemble(bundle, sysd["ensemble"], frame, t0, diag)
+        except Exception as e:  # noqa: BLE001
+            err("ensemble", e)
+
+    # 5. images, blend, regime
+    y, level = None, None
+    if ens is not None:
+        cache = {}
+
+        def table_fn(shift, acfg):
+            if source == "archive":
+                return archive["table"]
+            from .images import target_rows
+            rows, log = target_rows(t0, acfg, work / "images", get, shift_h=0, cache=cache)
+            diag.setdefault("image_log", []).extend(log[-40:])
+            return pd.DataFrame(rows) if rows else None
+        try:
+            ip = image_part(bundle, sysd, frame, t0, diag, table_fn)
+            if ip is not None:
+                rb, p, e = ip
+                bl = BL.blend(ens[None, :], rb[None, :], BL.per_lead(sysd["w_ensemble"], H, bands))
+                y = BL.regime(bl, p[None, :], e[None, :], BL.per_lead(sysd["lambda"], H, bands))[0]
+                level = f"{name}: blend + regime"
+        except Exception as e:  # noqa: BLE001
+            err("images", e)
+        if y is None:
+            y, level = ens, f"{name}: in-situ ensemble only"
+
+    # 6. fallbacks and checks
+    pers = persistence(frame, t0) if frame is not None else None
+    if y is None:
+        y, level = (pers, "persistence") if pers is not None else (None, None)
+    if y is None:
+        y, level = np.full(H, float(rules.get("constant_kms", 420.0))), "constant"
+    y = np.asarray(y, np.float64)
+    bad = ~np.isfinite(y)
+    if bad.any():
+        for alt in (ens, pers, np.full(H, float(rules.get("constant_kms", 420.0)))):
+            if alt is not None:
+                y[bad] = np.asarray(alt, np.float64)[bad]
+                bad = ~np.isfinite(y)
+                if not bad.any():
+                    break
+        diag["nonfinite_leads_replaced"] = True
+    lo, hi = rules.get("clip_kms", [200.0, 1500.0])
+    y = np.clip(y, lo, hi)
+    diag.update(level=level, seconds=round(time.time() - t_start, 1))
+    return y, diag
+
+
+def write_forecast(t0, y, path):
+    t0 = parse_t0(t0)
+    obj = {"t0": t0.strftime("%Y-%m-%dT%H:%M:%SZ"),
+           "valid_from": (t0 + pd.Timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+           "forecast_speed_kms": [round(float(v), 2) for v in y]}
+    assert len(obj["forecast_speed_kms"]) == H and all(np.isfinite(obj["forecast_speed_kms"]))
+    Path(path).write_text(json.dumps(obj))
+    return obj
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--t0", default=os.environ.get("INFERENCE_TIMESTAMP"))
+    ap.add_argument("--bundle", default=os.environ.get("SWP_BUNDLE", "/app/bundle"))
+    ap.add_argument("--work", default=None)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--diag", default=None)
+    ap.add_argument("--source", default="live", choices=["live", "archive"])
+    ap.add_argument("--ace-rule", default="live", choices=["live", "train"])
+    a = ap.parse_args(argv)
+    if not a.t0:
+        ap.error("--t0 (or $INFERENCE_TIMESTAMP) is required")
+    work = Path(a.work or Path(a.out).parent / "work")
+    archive = None
+    if a.source == "archive":
+        from ..data.frame import load_frame
+        from ..features import aia as AIA
+        from ..paths import DATA
+        b = Bundle(a.bundle)
+        cfg = b.cfg(b.systems["cand"]["ensemble"])
+        acfg = b.cfg(b.systems["cand"]["image_ridge"])["aia"]
+        archive = {"frame": load_frame(cfg["data"]),
+                   "table": AIA.load_table(DATA / acfg.get("dir", "ch_features"), acfg.get("drop_bad_quality", True))}
+    try:
+        y, diag = forecast(a.t0, a.bundle, work, a.source, archive, a.ace_rule)
+    except Exception as e:  # noqa: BLE001  (last resort: never leave without a forecast)
+        y = np.full(H, 420.0)
+        diag = {"level": "constant (forecast crashed)", "errors": [f"{type(e).__name__}: {e}"]}
+    write_forecast(diag.get("t0", a.t0), y, a.out)
+    if a.diag:
+        Path(a.diag).write_text(json.dumps(diag, indent=1, default=str))
+    print(f"[forecast] t0 {a.t0}: {diag.get('level')} | system {diag.get('system')} | gap {diag.get('gap_h')} h | "
+          f"images {diag.get('images', {}).get('used')} | {diag.get('seconds')} s | errors {len(diag.get('errors', []))}",
+          file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -74,7 +74,8 @@ class Regime:
         self.H, self.det = H, {}
         for k in range(1, H + 1):
             b = xgb.Booster()
-            b.load_model(d / f"detector_lead_{k:02d}.json")
+            f = d / f"detector_lead_{k:02d}.json"
+            b.load_model(f if f.exists() else f.with_suffix(".ubj"))
             b.set_param({"device": "cpu", "nthread": _threads()})
             self.det[k] = (b, int(b.attr("best_iteration")) + 1)
         e = np.load(d / "expert.npz")

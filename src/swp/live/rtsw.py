@@ -69,8 +69,11 @@ def hourly(wind, mag, t0, fill_hours=24, margin_min=10, min_minutes=30, sources=
     return vals, srcs
 
 
-def fill(frame, t0, wind, mag, **kw):
+def fill(frame, t0, wind, mag, after=None, **kw):
     """Fill the missing cells of `frame` (hourly, V N T Bt Bz) for the last fill_hours hours before t0.
+    after: only hours later than this (default: all missing hours of the window). Live uses the last hourly
+    row NOAA had published at t0: published hours that are missing for us (status 9 = no data, or status 1-8,
+    which the parser blanks) stay missing, as in training (see forecast.py).
     Returns (filled frame, report)."""
     vals, srcs = hourly(wind, mag, t0, **kw)
     dtypes = frame.dtypes.to_dict()
@@ -79,7 +82,8 @@ def fill(frame, t0, wind, mag, **kw):
     for col in vals.columns:
         if col not in out:
             continue
-        idx = [h for h in vals.index if h in out.index and not np.isfinite(out.at[h, col]) and np.isfinite(vals.at[h, col])]
+        idx = [h for h in vals.index if h in out.index and not np.isfinite(out.at[h, col]) and np.isfinite(vals.at[h, col])
+               and (after is None or h > after)]
         for h in idx:
             out.at[h, col] = vals.at[h, col]
         rep["filled"][col] = len(idx)

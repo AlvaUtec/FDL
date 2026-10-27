@@ -202,11 +202,16 @@ def forecast(t0, bundle, work_dir, source="live", archive=None, ace_rule="live",
         try:
             r = rules["rtsw"]
             wind, mag, frep = RT.fetch(get)
-            frame, fill_rep = RT.fill(frame, t0, wind, mag, fill_hours=r.get("fill_hours", 24),
+            # only the hours NOAA had not published at t0 (by default): t0 - 1 h, and more if the file is late
+            pub_cut = t0 - pd.Timedelta(minutes=rules.get("ace_pub_delay_min", 77))
+            lp = diag.get("ace", {}).get("last_row_published")
+            after = min(pd.Timestamp(lp), pub_cut) if lp and r.get("only_unpublished", True) else \
+                (pub_cut if r.get("only_unpublished", True) else None)
+            frame, fill_rep = RT.fill(frame, t0, wind, mag, after=after, fill_hours=r.get("fill_hours", 24),
                                       margin_min=r.get("margin_min", 10), min_minutes=r.get("min_minutes", 30),
                                       sources=tuple(r.get("sources", ["ACE", "SOLAR1", "IMAP"])),
                                       offsets=r.get("offsets"))
-            diag["rtsw"] = {**frep, **fill_rep}
+            diag["rtsw"] = {**frep, **fill_rep, "fill_after": str(after) if after is not None else None}
         except Exception as e:  # noqa: BLE001
             err("rtsw", e)
 

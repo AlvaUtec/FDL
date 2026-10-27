@@ -108,3 +108,15 @@ def test_quality_mask_ignores_only_the_nrt_bit():
     assert len(prepare_table(df)) == 1                                      # archive behaviour unchanged
     assert len(prepare_table(df, quality_ignore=NRT_QUALITY_BITS)) == 2
     assert quality_ok(NRT_QUALITY_BITS) and not quality_ok(NRT_QUALITY_BITS | 4) and quality_ok(0)
+
+
+def test_rtsw_fill_only_after_the_last_published_row():
+    """Hours NOAA published as bad (missing before the last published row) are not rebuilt from rtsw."""
+    idx = ACE.hourly_index(T0, 48)
+    fr = pd.DataFrame({"V": 400.0, "N": 5.0, "T": 1e5, "Bt": 5.0, "Bz": 0.0}, index=idx)
+    fr.loc[fr.index >= T0 - pd.Timedelta(hours=1), :] = np.nan            # not yet published
+    fr.loc[T0 - pd.Timedelta(hours=4), "V"] = np.nan                         # published, flagged bad
+    wind = _feed({"ACE": 450}, "proton_speed", T0 + pd.Timedelta(minutes=3))
+    out, rep = RT.fill(fr, T0, wind, None, after=T0 - pd.Timedelta(hours=2))
+    assert out.at[T0 - pd.Timedelta(hours=1), "V"] == 450
+    assert np.isnan(out.at[T0 - pd.Timedelta(hours=4), "V"]) and rep["filled"]["V"] == 1

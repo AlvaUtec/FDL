@@ -99,6 +99,11 @@ def live_frame(t0, work_dir, pub_delay_min=77, n_months=HIST_MONTHS, get=_get):
             d.index = pd.DatetimeIndex(d.index).tz_convert("UTC").as_unit("ns")
     frame = apply_rule(to_frame(sw, mg, idx), t0, pub_delay_min)
     rep.update(summary(frame, t0))
+    # last hourly row NOAA had published at t0 (whatever its status): later hours may be rebuilt from rtsw;
+    # earlier missing ones (status 9 = no data, or status 1-8 = "bad data record", which our parser blanks)
+    # stay missing, because the models were trained with exactly those hours missing
+    pub = sw.index[sw.index + pd.Timedelta(minutes=pub_delay_min) <= t0] if len(sw) else []
+    rep["last_row_published"] = str(pub.max()) if len(pub) else None
     return frame, rep
 
 

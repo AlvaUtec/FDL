@@ -15,6 +15,11 @@ XGBoost models as UBJSON (checked to predict exactly like the JSON originals; no
 the zip compresses JSON ~3x anyway).
 
     python scripts/live/export_bundle.py --out $SWP_RESULTS/bundle/candidate_v2 [--with-lag13]
+Bundle v3 (27 Oct, status <= 8 adopted until the organizers say otherwise): the same three systems trained with the
+ACE status 1-8 rows kept (runs *_s8, data.status_max 8), weights / lambda from x7b_gaps.py on the s8 runs, and the
+live rule ace_status_max 8 (the container must read ACE exactly as the models were trained):
+    python scripts/live/export_bundle.py --set s8 --with-lag13 --weights $SWP_RESULTS/x7_s8/x7b_weights.json \
+        --out $SWP_RESULTS/bundle/candidate_v3
 """
 import argparse
 import hashlib
@@ -42,6 +47,7 @@ SYSTEMS = {   # name -> runs and the weights / lambda chosen on validation (blen
     "lag13": {"ensemble": "v4h_lag13", "image_ridge": "x3h_kmunet_lag13", "regime": "x3h_kmunet_lag13",
               "w_ensemble": [0.60, 0.50, 0.50], "lambda": [1.00, 1.00, 1.00]},
 }
+SETS = {"s0": {}, "s8": {"suffix": "_s8", "rules": {"ace_status_max": 8}}}
 RULES = {
     "bands": [[1, 24], [25, 48], [49, 72]],
     "ace_pub_delay_min": 77,        # sohoftp hourly row t appears at ~t + 1 h 17 min (F0, probe 26 Oct); a file
@@ -104,12 +110,34 @@ def main():
     ap.add_argument("--unet", default=str(RESULTS / "km_unet" / "unet.pt"))
     ap.add_argument("--with-lag13", action="store_true")
     ap.add_argument("--xgb-format", default="json", choices=["ubj", "json"])
+    ap.add_argument("--set", default="s0", choices=sorted(SETS),
+                    help="s0: runs trained on status-0 ACE rows (bundle v1/v2); s8: status <= 8 runs (bundle v3)")
+    ap.add_argument("--weights", default=None,
+                    help="x7b_weights.json (x7b_gaps.py): w / lambda per system, keys <system> or <system>_s8")
     a = ap.parse_args()
     out = Path(a.out)
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
-    systems = {k: v for k, v in SYSTEMS.items() if k != "lag13" or a.with_lag13}
+    st = SETS[a.set]
+    sfx = st.get("suffix", "")
+    W = json.load(open(a.weights)) if a.weights else {}
+    systems = {}
+    for k, v in SYSTEMS.items():
+        if k == "lag13" and not a.with_lag13:
+            continue
+        s = {f: (v[f] + sfx) for f in ("ensemble", "image_ridge", "regime")}
+        w = W.get(k + sfx) or W.get(k)
+        if w:
+            assert w.get("ensemble", s["ensemble"]) == s["ensemble"], (k, w.get("ensemble"), s["ensemble"])
+            s.update(w_ensemble=w["w_ensemble"], **{"lambda": w["lambda"]})
+        elif sfx:
+            raise SystemExit(f"--set {a.set}: no weights for {k + sfx} in --weights (run x7b_gaps.py first)")
+        else:
+            s.update(w_ensemble=v["w_ensemble"], **{"lambda": v["lambda"]})
+        systems[k] = s
+        print(f"system {k}: {s}")
+    status_max = st.get("rules", {}).get("ace_status_max", 0)
     need = {}                                          # run -> model families
     for s in systems.values():
         need.setdefault(s["ensemble"], set()).update({"ridge", "xgb", "nn"})
@@ -122,6 +150,7 @@ def main():
         cfg = load_cfg(cpath)
         rd = run_dir(cfg)
         assert cfg["run_name"] == name, (cpath, cfg["run_name"])
+        assert cfg["data"].get("status_max", 0) == status_max, (name, "data.status_max differs from the bundle rule")
         dst = out / "runs" / name
         dst.mkdir(parents=True)
         shutil.copy(cpath, dst / "config.yaml")
@@ -153,10 +182,10 @@ def main():
     if Path(a.unet + ".json").exists():                 # architecture (base, depth) read by aia.unet.load_model
         shutil.copy(a.unet + ".json", out / "unet" / "unet.pt.json")
     sizes["unet"] = sum(f.stat().st_size for f in (out / "unet").iterdir())
-    rules = dict(RULES)
+    rules = {**RULES, **st.get("rules", {})}
     rules["gap_systems"] = [g for g in RULES["gap_systems"] if g[1] in systems]
     cand = {"created_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "systems": systems, "default_system": "cand", "rules": rules}
+            "systems": systems, "default_system": "cand", "rules": rules, "set": a.set}
     json.dump(cand, open(out / "candidate.json", "w"), indent=1)
     for f in sorted(out.rglob("*")):
         if f.is_file():

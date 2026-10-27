@@ -17,7 +17,11 @@ hours (test, validation, holdout period), from the hourly frame.
 
     OMP_NUM_THREADS=8 python scripts/live/x7b_gaps.py                       # ~30-40 min on 8 CPU
     python scripts/live/x7b_gaps.py --systems cand,v4h --gaps 0,1 --limit 300   # quick check
-Output: $SWP_RESULTS/x7/x7b_summary.csv, x7b_timse.csv, gap_frequency.csv; rows appended to comparisons.csv.
+    # status <= 8 systems (27 Oct, bundle v3): targets of v4h_s8, compared with cand_s8
+    python scripts/live/x7b_gaps.py --systems cand_s8,lag7_s8,lag13_s8 --ref-run v4h_s8 --ref-system cand_s8 \
+        --out $SWP_RESULTS/x7_s8
+Output: $SWP_RESULTS/x7/x7b_summary.csv, x7b_timse.csv, gap_frequency.csv, x7b_weights.json (w / lambda chosen
+on validation per system, read by export_bundle.py --weights); rows appended to comparisons.csv.
 """
 import argparse
 import sys
@@ -51,6 +55,10 @@ SYSTEMS = {
     "v4oh": {"a": "v4oh_insitu"},
     "lag7": {"a": "v4h_lag7", "b": "x3h_kmunet_lag7", "regime": "x3h_kmunet_lag7"},
     "lag13": {"a": "v4h_lag13", "b": "x3h_kmunet_lag13", "regime": "x3h_kmunet_lag13"},
+    # status <= 8 (27 Oct): the same systems trained with the ACE status 1-8 rows kept (data.status_max 8)
+    "cand_s8": {"a": "v4h_s8", "b": "x3h_kmunet_s8", "regime": "x3h_kmunet_s8"},
+    "lag7_s8": {"a": "v4h_lag7_s8", "b": "x3h_kmunet_lag7_s8", "regime": "x3h_kmunet_lag7_s8"},
+    "lag13_s8": {"a": "v4h_lag13_s8", "b": "x3h_kmunet_lag13_s8", "regime": "x3h_kmunet_lag13_s8"},
 }
 
 
@@ -79,13 +87,15 @@ def main():
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--n-boot", type=int, default=5000)
     ap.add_argument("--out", default=str(RESULTS / "x7"))
+    ap.add_argument("--ref-run", default="v4h_insitu", help="run whose dataset gives the issue times and targets")
+    ap.add_argument("--ref-system", default="cand", help="every system is compared with this one at the same gap")
     a = ap.parse_args()
     t_start = time.time()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     gaps = [int(x) for x in a.gaps.split(",")]
 
-    ref_cfg = load_cfg(ROOT / C.format("v4h_insitu"))
+    ref_cfg = load_cfg(ROOT / C.format(a.ref_run))
     dsR, mR = D.load(run_dir(ref_cfg) / "dataset")
     H = mR["horizon_h"]
     tR = pd.DatetimeIndex(pd.to_datetime(np.asarray(dsR["t0"]), utc=True))
@@ -103,7 +113,7 @@ def main():
     frames = {}
 
     def frame_for(cfg):
-        k = cfg["data"]["source"]
+        k = (cfg["data"]["source"], cfg["data"].get("status_max", 0))
         if k not in frames:
             frames[k] = load_frame(cfg["data"])
         return frames[k]
@@ -121,7 +131,8 @@ def main():
     feats = {}
 
     def insitu(cfg, hide):
-        key = (cfg["data"]["source"], cfg["dataset"]["availability_lag_h"], cfg["dataset"].get("compression", False),
+        key = (cfg["data"]["source"], cfg["data"].get("status_max", 0), cfg["dataset"]["availability_lag_h"],
+               cfg["dataset"].get("compression", False),
                cfg["dataset"].get("density_relative", False), hide)
         if key not in feats:
             t = time.time()
@@ -140,7 +151,7 @@ def main():
         X[:, :nI] = f["X"]
         return X
 
-    P, info = {}, {}
+    P, info, W = {}, {}, {}
     for s in [x for x in a.systems.split(",") if x]:
         spec = SYSTEMS[s]
         try:
@@ -170,6 +181,9 @@ def main():
                 bl = BL.blend(ea[ok], rb[ok], BL.per_lead(w, H))
                 lam = BL.fit_lambda(bl, pr[ok], er[ok], Yv[ok], tv[ok])
             info[s] = f"A {spec['a']} (lag {lagA})" + (f", w {w}, lambda {lam}" if w else "")
+            if w:
+                W[s] = {"w_ensemble": [float(x) for x in w], "lambda": [float(x) for x in lam], "ensemble": spec["a"],
+                        "image_ridge": spec["b"], "regime": spec["regime"], "fit_on": f"validation targets of {a.ref_run}"}
             print(f"{s}: {info[s]}", flush=True)
             for g in gaps:
                 hide = g - (lagA - 1)                      # extra hours beyond the gap the system was made for
@@ -203,12 +217,14 @@ def main():
         for k in P:
             tim.append({"leads": leads, "system": k[0], "gap_h": k[1], "TIMSE_90d": float(means[names[k]])})
         for (s, g) in P:
-            refs = [("cand", g)] + ([("cand", 0)] if g else [])
+            refs = [(a.ref_system, g)] + ([(a.ref_system, 0)] if g else [])
             for r in refs:
                 if r in P and r != (s, g):
                     res = paired(tab, names[(s, g)], names[r], n_boot=a.n_boot)
                     rows.append({"compared_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"),
                                  "split": a.split, "block_days": 90, "leads": leads, **res, "verdict": verdict(res)})
+    import json
+    (out / "x7b_weights.json").write_text(json.dumps(W, indent=1))
     df, T = pd.DataFrame(rows), pd.DataFrame(tim)
     df.to_csv(out / "x7b_summary.csv", index=False)
     T.to_csv(out / "x7b_timse.csv", index=False)

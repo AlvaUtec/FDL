@@ -47,7 +47,34 @@ SYSTEMS = {   # name -> runs and the weights / lambda chosen on validation (blen
     "lag13": {"ensemble": "v4h_lag13", "image_ridge": "x3h_kmunet_lag13", "regime": "x3h_kmunet_lag13",
               "w_ensemble": [0.60, 0.50, 0.50], "lambda": [1.00, 1.00, 1.00]},
 }
-SETS = {"s0": {}, "s8": {"suffix": "_s8", "rules": {"ace_status_max": 8}}}
+SETS = {"s0": {}, "s8": {"rules": {"ace_status_max": 8},     # run names of the status <= 8 versions (27 Oct)
+                          "runs": {"v4h_insitu": "v4h_s8", "x3h_kmunet": "x3h_kmunet_s8",
+                                   "v4h_lag7": "v4h_lag7_s8", "x3h_kmunet_lag7": "x3h_kmunet_lag7_s8",
+                                   "v4h_lag13": "v4h_lag13_s8", "x3h_kmunet_lag13": "x3h_kmunet_lag13_s8"},
+                          "weights_key": "{}_s8"}}
+
+
+def build_systems(set_name, with_lag13, W):
+    """Systems of the bundle for a set: runs renamed to that set, weights / lambda from W (x7b_weights.json,
+    keys <system> or <system>_s8) or, for the s0 set without W, the values chosen on 26 Oct."""
+    st = SETS[set_name]
+    runs = st.get("runs", {})
+    systems = {}
+    for k, v in SYSTEMS.items():
+        if k == "lag13" and not with_lag13:
+            continue
+        s = {f: runs.get(v[f], v[f]) for f in ("ensemble", "image_ridge", "regime")}
+        w = W.get(st.get("weights_key", "{}").format(k)) or (W.get(k) if not runs else None)
+        if w:
+            assert w.get("ensemble", s["ensemble"]) == s["ensemble"], (k, w.get("ensemble"), s["ensemble"])
+            s.update(w_ensemble=w["w_ensemble"], **{"lambda": w["lambda"]})
+        elif runs:
+            raise SystemExit(f"--set {set_name}: no weights for {st['weights_key'].format(k)} in --weights "
+                             "(run x7b_gaps.py first)")
+        else:
+            s.update(w_ensemble=v["w_ensemble"], **{"lambda": v["lambda"]})
+        systems[k] = s
+    return systems
 RULES = {
     "bands": [[1, 24], [25, 48], [49, 72]],
     "ace_pub_delay_min": 77,        # sohoftp hourly row t appears at ~t + 1 h 17 min (F0, probe 26 Oct); a file
@@ -120,22 +147,9 @@ def main():
         shutil.rmtree(out)
     out.mkdir(parents=True)
     st = SETS[a.set]
-    sfx = st.get("suffix", "")
     W = json.load(open(a.weights)) if a.weights else {}
-    systems = {}
-    for k, v in SYSTEMS.items():
-        if k == "lag13" and not a.with_lag13:
-            continue
-        s = {f: (v[f] + sfx) for f in ("ensemble", "image_ridge", "regime")}
-        w = W.get(k + sfx) or W.get(k)
-        if w:
-            assert w.get("ensemble", s["ensemble"]) == s["ensemble"], (k, w.get("ensemble"), s["ensemble"])
-            s.update(w_ensemble=w["w_ensemble"], **{"lambda": w["lambda"]})
-        elif sfx:
-            raise SystemExit(f"--set {a.set}: no weights for {k + sfx} in --weights (run x7b_gaps.py first)")
-        else:
-            s.update(w_ensemble=v["w_ensemble"], **{"lambda": v["lambda"]})
-        systems[k] = s
+    systems = build_systems(a.set, a.with_lag13, W)
+    for k, s in systems.items():
         print(f"system {k}: {s}")
     status_max = st.get("rules", {}).get("ace_status_max", 0)
     need = {}                                          # run -> model families

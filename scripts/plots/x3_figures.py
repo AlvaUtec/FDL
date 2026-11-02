@@ -67,8 +67,169 @@ SCREEN = {
         "mix_kmunet": [3918, 17460, 17485, 6214, 7100, 3477],
         "rel_mix_kmunet": [-6.7, -1.4, 10.5, -0.6, -13.4, 1.2],
         "rel_mix_vote_cmt": [-4.6, -1.7, 7.7, -4.3, -10.6, 6.4],
+        # blend_runs.py --c --holdout, 24 Oct 19 h (second, declared look): v4 + kmunet + attn
+        "rel_mix3_kmunet": [2.5, -0.5, 25.3, 13.4, -18.8, 6.7],
     }),
+    # From claude/experimentos_fdl.md §4 (printed by blend_runs.py / compare_runs.py, 24-25 Oct).
+    # Each entry: rel, lo, hi in %, won, n, verdict.
+    "three_way_weights": {  # validation 2017-2020, A = ensemble v4, B = Ridge x3_kmunet, C = attn (X5c)
+        "1-24": (0.75, 0.25, 0.00), "25-48": (0.25, 0.35, 0.40), "49-72": (0.10, 0.40, 0.50)},
+    "vs_v4": {  # all leads, vs ensemble v4
+        ("mix2_kmunet", "test"): (-4.9, -7.6, -2.3, 15, 16, "better"),
+        ("mix2_kmunet", "holdout"): (-1.75, -7.4, 4.1, 4, 6, "tie"),
+        ("mix3_kmunet", "test"): (-5.85, -9.7, -2.2, 14, 16, "better"),
+        ("mix3_kmunet", "holdout"): (4.8, -6.1, 15.2, 2, 6, "tie"),
+        ("ridge_kmunet", "test"): (-3.0, -9.1, 3.2, 9, 16, "tie"),
+        ("ridge_kmunet", "holdout"): (9.2, -4.6, 23.0, 1, 6, "tie"),
+        ("attn", "holdout"): (20.7, 4.2, 36.1, 1, 6, "worse"),
+    },
+    "x5c_diag": {  # transformer, holdout diagnosis (24 Oct) and test
+        ("attn_vs_attn1", "test"): (-3.6, -6.9, -0.5, 11, 16, "better"),
+        ("attn_vs_attn1", "holdout"): (-1.9, -10.6, 6.4, 3, 6, "tie"),
+        ("attn1_vs_nn_v4", "holdout"): (19.7, 12.9, 26.2, 0, 6, "worse"),
+    },
+    # attn_ablation.py (test): damage when a token group is broken, all leads; attention share at 48 h.
+    "x5c_groups": pd.DataFrame({
+        "group": ["Tabla in-situ", "ACE reciente (168 h)", "Rotación 27 d", "Rotación 54 d",
+                  "Agujeros (meridiano)", "AIA global"],
+        "attn48": [1.0, 36.1, 25.7, 25.0, 11.3, 1.0],
+        "uniform": [1.1, 30.4, 21.7, 21.7, 23.9, 1.1],
+        "abl": [114.8, 0.9, 1.3, 0.5, 3.7, 1.0],
+        "abl_lo": [96.9, -1.6, 0.1, -0.7, 1.5, -0.2],
+        "abl_hi": [132.3, 3.1, 2.7, 1.7, 6.0, 2.3],
+    }),
+    "x5c_no_images": (6.9, 4.5, 9.2, 14, 16),
+    # blend_runs.py --alt / --alt-pair / --calib (test, 16 blocks): vs the previous candidate v4 + x3_kmunet
+    "vs_candidate": [
+        ("Compresión en v4 y en el Ridge\n(v4h + x3h_kmunet)", -0.6, -1.0, -0.2, 12, 16, "better"),
+        ("Compresión solo en el Ridge\n(v4 + x3h_kmunet)", -0.4, -0.7, -0.05, 12, 16, "better"),
+        ("Sin features de HMI\n(v4 + x3_kmunet_nomag)", 0.1, -0.9, 1.1, 6, 16, "tie"),
+        ("Idea C: × latitud de la Tierra\n(v4 + x3c_kmunet_lat)", 0.9, -0.8, 2.5, 6, 16, "tie"),
+        ("Idea C: × latitud y |B_r|\n(v4 + x3c_kmunet_latb)", 0.03, -1.6, 1.7, 8, 16, "tie"),
+        ("Calibración lineal por tramo\n(X6-lite)", -0.4, -2.6, 1.9, 11, 16, "tie"),
+    ],
+    # X3h: v4h_insitu vs v4_insitu (test)
+    "x3h_families": [
+        ("Ridge", 7927, 7907, -0.4, -0.9, 0.1, 10, 16, "tie"),
+        ("XGBoost", 8113, 8089, -0.4, -0.7, -0.1, 12, 16, "better"),
+        ("Red", 7846, 7819, -1.0, -1.8, -0.2, 10, 16, "better"),
+        ("Ensemble", 7744, 7727, -0.5, -1.0, -0.1, 10, 16, "better"),
+    ],
+    "candidate_timse": 7261,  # v4h + x3h_kmunet, test TIMSE_90d mean
+    # X9 (25 Oct): weight of v4 per lead range chosen on each validation period
+    "x9_weights": {
+        "Val 2017–2020 (candidata)": (0.75, 0.60, 0.55),
+        "Val 2022–2023, mezcla vieja": (0.45, 0.20, 0.30),
+        "Val 2022–2023, mezcla nueva": (0.25, 0.10, 0.05),
+    },
+    "x9_ridge_holdout": [  # Ridge with images alone vs v4, holdout
+        ("Ridge kmunet entrenado 2010–2016\nvs v4", 9.2, -4.6, 23.0, 1, 6, "tie"),
+        ("Ridge kmunet entrenado hasta 2022-06\nvs v4_all", 1.8, -8.8, 8.8, 2, 6, "tie"),
+    ],
+    # scripts/aia/nrt_parity.py (24 Oct, 60 hours Sep-Oct 2026): NRT vs final, in sd of 2010-2016
+    "nrt_features": pd.DataFrame({
+        "feature": ["kmunet: área total", "kmunet: área ±15° del meridiano", "kmunet: latitud ±30°",
+                    "kmunet: 12 franjas de longitud", "Brillo medio 193 Å", "ca: área total", "vote: área total"],
+        "mean": [0.003, 0.006, 0.004, 0.007, 0.005, 0.037, 0.025],
+        "max": [0.012, 0.028, 0.026, 0.078, 0.019, 0.218, 0.167],
+    }),
+    "nrt_forecast_change_max": (0.4, 0.5, 0.8),  # km/s, 1-24 / 25-48 / 49-72 h
+    "nrt_iou": (0.989, 0.964),  # median, minimum
+    # ---- 25-29 Oct (catalog of 29 Oct, sections 3 and 4) ----------------------------------------
+    # X3e-2 regime: blend_runs.py --regime --regime-max 1 --blocks (25 Oct), vs the blend without regime
+    "regime": {
+        "timse": 7013, "vs_cand": (-2.95, -5.6, -0.4, 12, 16, "better"),
+        "auc": pd.DataFrame({"lead": [6, 12, 24, 36, 48, 60, 72],
+                             "val": [0.987, 0.975, 0.941, 0.921, 0.901, 0.906, 0.890],
+                             "test": [0.970, 0.941, 0.871, 0.827, 0.803, 0.785, 0.775]}),
+        # per test block: TIMSE v4h ensemble / candidate (no regime) / candidate + regime
+        "blocks": pd.DataFrame({
+            "block_start": ["2021-03-11", "2021-06-09", "2021-09-07", "2021-12-06", "2022-03-06", "2022-06-04",
+                            "2022-09-02", "2022-12-01", "2023-03-01", "2023-05-30", "2023-08-28", "2023-11-26",
+                            "2024-02-24", "2024-05-24", "2024-08-22", "2024-11-20"],
+            "v4h": [5376, 3109, 9494, 6222, 4605, 5437, 7656, 10281, 6902, 6112, 11125, 6165, 23979, 4510, 6199, 6455],
+            "cand": [5243, 3116, 8942, 5749, 4450, 5140, 7582, 8606, 7385, 6065, 9361, 6096, 22510, 4193, 6034, 5707],
+            "reg": [4892, 3120, 8788, 5353, 4368, 4924, 7496, 7448, 7265, 5941, 8030, 6568, 22052, 4261, 6212, 5495]}),
+    },
+    # X3e-2 false alarms (26 Oct; alarm p >= 0.5, event V >= 550; includes the partial block 2025-02-18)
+    "regime_events": pd.DataFrame({"lead": [24, 48, 72], "pod": [0.29, 0.15, 0.07], "far": [0.28, 0.37, 0.49],
+                                   "false_alarms": [45, 34, 28], "timing": [98, 82, 68]}),
+    # exact decomposition of the TIMSE change per block, % of the blend's TIMSE, by observed V
+    "regime_decomp": pd.DataFrame({
+        "block_start": ["2021-03-11", "2021-06-09", "2021-09-07", "2021-12-06", "2022-03-06", "2022-06-04",
+                        "2022-09-02", "2022-12-01", "2023-03-01", "2023-05-30", "2023-08-28", "2023-11-26",
+                        "2024-02-24", "2024-05-24", "2024-08-22", "2024-11-20", "2025-02-18"],
+        "total": [-6.69, 0.14, -1.73, -6.90, -1.86, -4.21, -1.13, -13.46, -1.62, -2.04, -14.21, 7.74, -2.03, 1.61, 2.94, -3.71, -4.86],
+        "slow": [4.19, 6.68, 2.14, 1.41, 2.29, 3.03, 1.43, 0.87, 1.01, 2.09, 0.67, 2.39, 0.52, 4.13, 3.25, 4.24, 1.90],
+        "mid": [-0.25, -1.17, 0.07, 1.22, 1.05, 1.83, 1.23, -0.03, 1.45, -0.58, 0.06, 2.56, -0.04, -0.79, 0.09, 8.01, 1.50],
+        "fast": [-10.63, -5.37, -3.94, -9.53, -5.20, -9.07, -3.79, -14.30, -4.08, -3.55, -14.93, 2.79, -2.51, -1.73, -0.41, -15.96, -8.26]}),
+    # Weekend refinements against the candidate v4h + x3h (26 Oct)
+    "weekend": [
+        ("vs la mezcla v4h + x3h (7,261)", None),
+        ("Régimen de viento rápido, λ ≤ 1 (X3e-2)", (-2.95, -5.6, -0.4, 12, 16, "better")),
+        ("OMNI: v4 entrenado desde 1973 (X10)", (-1.3, -2.6, 0.1, 12, 16, "tie")),
+        ("Stacking de 4 miembros por tramo", (-0.2, -0.7, 0.3, 9, 16, "tie")),
+        ("Densidad relativa a su media de 27 d (X3i)", (0.3, -0.15, 0.9, 7, 16, "tie")),
+        ("Pesos suavizados en el lead", (0.12, 0.01, 0.23, 6, 16, "worse")),
+        ("vs la mezcla + régimen (7,013)", None),
+        ("OMNI + régimen", (-0.75, -1.9, 0.4, 10, 16, "tie")),
+    ],
+    # X10: median ACE/OMNI density ratio per year (overlap 2000-2016)
+    "omni_density": pd.DataFrame({"year": list(range(2000, 2017)),
+                                  "ratio": [0.86, 0.833, 0.782, 0.735, 0.629, 0.578, 0.600, 0.607, 0.512, 0.424,
+                                            0.407, 0.385, 0.419, 0.681, 0.768, 0.745, 0.736]}),
+    # X10: per test block TIMSE, OMNI blend / candidate without regime
+    "omni_blocks": pd.DataFrame({
+        "block_start": ["2021-03", "2021-06", "2021-09", "2021-12", "2022-03", "2022-06", "2022-09", "2022-12",
+                        "2023-03", "2023-05", "2023-08", "2023-11", "2024-02", "2024-05", "2024-08", "2024-11"],
+        "omni": [5283, 3241, 8817, 5329, 4312, 4941, 7359, 8588, 7155, 6061, 8968, 5994, 22491, 4307, 6139, 5604],
+        "cand": [5243, 3116, 8942, 5749, 4450, 5140, 7582, 8606, 7385, 6065, 9361, 6096, 22510, 4193, 6034, 5707]}),
+    # X7 (26 Oct): change vs the ideal candidate (7,013), all leads / leads 1-24; verdict on all leads
+    "x7_ace_gaps": [("1 h (la latencia\nen vivo, sin relleno)", 0.80, 4.65, "tie"), ("2 h", 3.32, 15.25, "worse"),
+                    ("6 h", 9.75, 41.1, "worse"), ("12 h", 18.36, 76.1, "worse"), ("24 h", 35.87, 142.8, "worse")],
+    "x7_images": [("Imagen 6 h más vieja", 0.39, 0.17, "tie"), ("Imagen 12 h más vieja", 1.26, 0.56, "tie"),
+                  ("Imagen 24 h más vieja", 3.72, 1.56, "worse"), ("Sin HMI\n(features vacías)", 0.75, 0.26, "tie"),
+                  ("Sin imágenes AIA\n(v4h solo)", 9.50, 3.30, "worse")],
+    # X7 rtsw fill (26 Oct): change vs the ideal candidate, all leads / leads 1-24
+    "x7_fill": [("Sin la última hora\n(como llega en vivo)", 0.80, 4.65), ("Relleno rtsw exacto", 0.39, 0.64),
+                ("Relleno con error ±5 km/s", 0.81, 1.47), ("Relleno con error ±10 km/s", 1.70, 3.20),
+                ("Reentrenar con latencia 2 h", 1.71, 5.12)],
+    # X7b with s8 systems (29 Oct): TIMSE_90d by ACE hours missing before t0 - 1 h
+    "x7b_s8": {
+        "gaps": [0, 1, 2, 6, 12, 24],
+        ("1-72", "cand_s8"): [7184, 7273, 7508, 7990, 8646, 9832],
+        ("1-72", "lag7_s8"): [None, None, None, 7824, 8439, 9384],
+        ("1-72", "lag13_s8"): [None, None, None, None, 8292, 9100],
+        ("1-24", "cand_s8"): [4324, 4522, 4983, 6044, 7519, 10232],
+        ("1-24", "lag7_s8"): [None, None, None, 5624, 7049, 9218],
+        ("1-24", "lag13_s8"): [None, None, None, None, 6625, 8586],
+    },
+    # Share of t0 whose ACE speed is missing g hours in a row up to t0 - 1 h (x7/ and x7_s8/ gap_frequency)
+    "gap_freq": pd.DataFrame({
+        "period": ["Test", "Test", "Validación", "Validación", "Último año", "Último año"],
+        "status": ["status 0", "status ≤ 8", "status 0", "status ≤ 8", "status 0", "status ≤ 8"],
+        "g0": [76.8, 89.7, 73.0, 81.6, 79.0, 93.9], "g1": [11.7, 4.3, 11.7, 6.8, 13.2, 3.8],
+        "g2_5": [8.9, 4.3, 8.6, 5.6, 7.1, 2.0], "g6_11": [2.2, 1.46, 6.4, 5.76, 0.66, 0.28],
+        "g12p": [0.36, 0.25, 0.38, 0.20, 0.06, 0.0]}),  # 12-23 h + >= 24 h
+    # Status <= 8 (27 Oct): s8 vs cand (with regime) on three targets; (rel, lo, hi, blocks worse of 16, verdict)
+    "s8": [("Status 0 (el objetivo de siempre), 1–72 h", (-0.48, -1.51, 0.54, 7, "tie")),
+           ("Status 0, 1–24 h", (-1.07, -2.23, 0.18, 6, "tie")),
+           ("Status ≤ 8, 1–72 h", (-0.83, -1.82, 0.18, 6, "tie")),
+           ("Status ≤ 8, 1–24 h", (-1.24, -2.37, -0.08, 5, "better")),
+           ("Solo horas de status 1–8, 1–72 h", (-2.04, -3.09, -0.93, 5, "better")),
+           ("Solo horas de status 1–8, 1–24 h", (-1.95, -3.40, -0.41, 3, "better"))],
+    # Shadow run 1 scored against ACE (29 Oct, partial), MAE in km/s, all leads available
+    "shadow": pd.DataFrame({"t0": ["27 oct 06 UTC", "27 oct 12 UTC", "27 oct 18 UTC\n(solo 1–48 h)", "Todos"],
+                            "model": [37.6, 30.1, 29.3, 32.8], "persistence": [18.9, 41.5, 36.2, 31.3],
+                            "recurrence": [89.9, 82.2, 79.2, 84.3]}),
 }
+
+
+def _row(label, t):
+    """SCREEN tuple (rel, lo, hi, won, n, verdict) -> forest row dict."""
+    rel, lo, hi, won, n, v = t
+    return {"label": label, "rel": rel, "lo": lo, "hi": hi, "won": won, "n": n,
+            "better": v == "better", "worse": v == "worse"}
 
 
 def setup_style():
@@ -93,7 +254,10 @@ def note(fig, text):
     fig.text(0.01, 0.01, text, fontsize=9.5, color=MUTED, ha="left", va="bottom")
 
 
-def pct(x, nd=1):
+def pct(x, nd=None):
+    """Signed percent; keeps a second decimal only when the value has one (e.g. −1.75 %)."""
+    if nd is None:  # literal values like -1.75 keep two decimals; computed floats get one
+        nd = 2 if abs(x * 100 - round(x * 100)) < 1e-6 and abs(round(x, 2) - round(x, 1)) > 1e-9 else 1
     return f"{x:+.{nd}f} %".replace("-", "−")
 
 
@@ -186,7 +350,8 @@ def forest(ax, rows, xlim, gate=None, right_text=True):
         ax.scatter([r["rel"]], [y], s=90, zorder=3, marker=r.get("marker", "o"),
                    facecolor=color if r["better"] else "white", edgecolor=color, linewidth=2)
         if right_text:
-            ax.text(xlim[1], y, f"{pct(r['rel'])}   {r['won']}/{r['n']}", ha="right", va="center",
+            txt = r.get("right") or f"{pct(r['rel'])}   {r['won']}/{r['n']}"
+            ax.text(xlim[1], y, txt, ha="right", va="center",
                     fontsize=12, color=INK if r["better"] else INK2,
                     fontweight="bold" if r["better"] else "normal")
         ticks.append(y)
@@ -223,28 +388,36 @@ def f01_timse_ladder(R, comp, out):
     v4 = v4row.TIMSE_90d  # rel_vs_ref = paired mean per-block difference vs the blend (not the ratio)
     mix = cmp_row(comp, "blend[ensemble|x3_kmunet:ridge]", "v4_insitu:ensemble")
     ho = cmp_row(comp, "blend[ensemble|x3_kmunet:ridge]", "v4_insitu:ensemble", split="holdout")
+    cand = SCREEN["candidate_timse"]
+    alt = SCREEN["vs_candidate"][0]
+    reg = SCREEN["regime"]
     items = [("Blend persistencia + recurrencia 27 d", blend, MUTED, ""),
              ("v4: solo ACE (submission del 1 nov)", v4, INK2, f"{pct(100 * v4row.rel_vs_ref)} vs blend · 16/16 bloques"),
-             ("v4 + Ridge con imágenes (mezcla)", mix["timse_cand"], MIX,
-              f"{pct(mix['rel'])} vs v4 · {mix['won']}/{mix['n']} bloques")]
-    fig, ax = plt.subplots(figsize=(11, 3.9))
+             ("v4 + Ridge kmunet (mezcla del 24 oct)", mix["timse_cand"], "#F6CFA9",
+              f"{pct(mix['rel'])} vs v4 · {mix['won']}/{mix['n']} bloques"),
+             ("v4h + Ridge x3h (compresión, 25 oct)", cand, "#EDA160",
+              f"{pct(alt[1])} vs la mezcla del 24 · {alt[4]}/{alt[5]} bloques"),
+             ("+ régimen de viento rápido (candidata)", reg["timse"], MIX,
+              f"{pct(reg['vs_cand'][0], 2)} vs sin régimen · {reg['vs_cand'][3]}/{reg['vs_cand'][4]} bloques")]
+    n = len(items)
+    fig, ax = plt.subplots(figsize=(11, 5.2))
     for i, (lab, v, c, t) in enumerate(items):
         ax.barh(-i, v, height=0.52, color=c)
         ax.text(v + 120, -i, f"{v:,.0f}", va="center", fontsize=15, fontweight="bold", color=INK)
         if t:
             ax.text(v + 1250, -i, t, va="center", fontsize=12.5, color=INK2)
-    ax.set_yticks([0, -1, -2], [it[0] for it in items])
-    ax.set_ylim(-2.8, 0.45)
+    ax.set_yticks([-i for i in range(n)], [it[0] for it in items])
+    ax.set_ylim(-n - 0.6, 0.45)
     ax.set_xlim(0, blend * 1.42)
     ax.set_xlabel("TIMSE_90d en test (menor es mejor)")
     ax.grid(axis="y", visible=False)
     ax.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v / 1000:.0f}K" if v else "0"))
-    ax.text(80, -2.5, f"Holdout (6 bloques, mirado una vez): mezcla vs v4 {pct(ho['rel'], 2)} "
+    ax.text(80, -n + 0.5 - 0.8, f"Holdout de la mezcla del 24 oct (6 bloques): vs v4 {pct(ho['rel'], 2)} "
             f"[{pct(ho['lo'])}, {pct(ho['hi'])}], {ho['won']}/{ho['n']}",
             ha="left", va="center", fontsize=12, color=INK,
             bbox=dict(boxstyle="round,pad=0.4", fc="#FBEFE3", ec="none"))
     fig.tight_layout(rect=(0, 0.04, 1, 1))
-    note(fig, "Test 2021-04 → 2025-03 (16 bloques de 90 d). Fuente: leaderboard.csv y comparisons.csv (blend_runs.py, pesos de validación).")
+    note(fig, "Test 2021-04 → 2025-03 (16 bloques de 90 d). Fuente: leaderboard.csv, comparisons.csv y, para compresión y régimen, catálogo §4 (25–26 oct).")
     fig.savefig(out / "f01_timse_ladder.png")
 
 
@@ -497,6 +670,9 @@ def _test_vs_holdout(ax, pairs, xlim):
     for i, (lab, t, h) in enumerate(pairs):
         y = -i
         for d, c, mk, dy in [(t, MUTED, "o", 0.16), (h, MIX, "D", -0.16)]:
+            if d is None:
+                ax.text(xlim[1], y + dy, "IC no disponible", ha="right", va="center", fontsize=11, color=MUTED)
+                continue
             ax.plot([d["lo"], d["hi"]], [y + dy, y + dy], color=c, lw=2.2, solid_capstyle="round")
             ax.scatter([d["rel"]], [y + dy], s=80, marker=mk, zorder=3,
                        facecolor=c if d["better"] else "white", edgecolor=c, linewidth=2)
@@ -510,7 +686,7 @@ def _test_vs_holdout(ax, pairs, xlim):
     ax.tick_params(axis="y", labelsize=12.5, labelcolor=INK)
     ax.xaxis.set_major_formatter(PCT_AXIS)
     h = [Line2D([], [], marker="o", ls="-", lw=2, color=MUTED, ms=8, label="test (16 bloques)"),
-         Line2D([], [], marker="D", ls="-", lw=2, color=MIX, ms=8, label="holdout (6 bloques, una vez)"),
+         Line2D([], [], marker="D", ls="-", lw=2, color=MIX, ms=8, label="holdout (6 bloques)"),
          Line2D([], [], marker="o", ls="", ms=8, mfc=INK2, mec=INK2, label="relleno = mejora significativa")]
     ax.legend(handles=h, loc="upper center", bbox_to_anchor=(0.5, -0.2), ncol=3, fontsize=11.5, columnspacing=1.6)
 
@@ -636,12 +812,17 @@ def f16_holdout_diagnosis(R, comp, out):
         ("Imágenes vote_cmt vs sin imágenes\n(ambos 2010–16)",
          cmp_row(comp, "x3d_vote_cmt:ridge", "x3_insitu:ridge"),
          cmp_row(comp, "x3d_vote_cmt:ridge", "x3_insitu:ridge", split="holdout")),
+        ("Transformer sin imágenes vs red v4\n(X5c, attn1)", None,
+         _row("", SCREEN["x5c_diag"][("attn1_vs_nn_v4", "holdout")])),
+        ("Transformer con vs sin imágenes\n(X5c, attn vs attn1)",
+         _row("", SCREEN["x5c_diag"][("attn_vs_attn1", "test")]),
+         _row("", SCREEN["x5c_diag"][("attn_vs_attn1", "holdout")])),
     ]
-    fig, ax = plt.subplots(figsize=(11.5, 4.9))
-    _test_vs_holdout(ax, pairs, xlim=(-16, 26))
-    ax.set_xlabel("Cambio de TIMSE_90d (Ridge, todos los leads, IC 95 %)   ← mejor · peor →")
+    fig, ax = plt.subplots(figsize=(11.5, 6.0))
+    _test_vs_holdout(ax, pairs, xlim=(-16, 40))
+    ax.set_xlabel("Cambio de TIMSE_90d (todos los leads, IC 95 %)   ← mejor · peor →")
     fig.tight_layout(rect=(0, 0.05, 1, 1))
-    note(fig, "Solo diagnóstico: no se eligió nada con el holdout. Fila 1 en test recalculada desde metrics/blocks.csv; el resto de comparisons.csv.")
+    note(fig, "Solo diagnóstico. Filas 1–3: Ridge (fila 1 en test recalculada desde blocks.csv). Filas 4–5: transformer X5c (catálogo §4; test de la fila 4: +2.4 %, IC no impreso).")
     fig.savefig(out / "f16_holdout_diagnosis.png")
 
 
@@ -664,10 +845,510 @@ def f17_unet_training(R, comp, out):
     fig.savefig(out / "f17_unet_training.png")
 
 
+def f18_three_way(R, comp, out):
+    """Three-way blend (v4 + Ridge + transformer): weights and test vs holdout against v4."""
+    W = SCREEN["three_way_weights"]
+    V = SCREEN["vs_v4"]
+    fig, (a, b) = plt.subplots(1, 2, figsize=(13.5, 5.0), gridspec_kw={"width_ratios": [1, 1.6]})
+    cols = [("v4", "#5A6270"), ("Ridge kmunet", IMG), ("Transformer", "#F2B98A")]
+    x = np.arange(3)
+    bottom = np.zeros(3)
+    for k, (lab, c) in enumerate(cols):
+        v = np.array([W[t][k] for t in ["1-24", "25-48", "49-72"]])
+        a.bar(x, v, bottom=bottom, width=0.6, color=c, label=lab, edgecolor="white", linewidth=2)
+        for xi, vi, bi in zip(x, v, bottom):
+            if vi >= 0.1:
+                a.text(xi, bi + vi / 2, f"{vi:.2f}", ha="center", va="center", fontsize=11.5,
+                       color="#0B1D3A" if c == "#F2B98A" else "white", fontweight="bold")
+        bottom += v
+    a.set_xticks(x, ["1–24 h", "25–48 h", "49–72 h"])
+    a.set_ylim(0, 1.0)
+    a.set_ylabel("Peso en la mezcla")
+    a.set_title("Pesos elegidos en validación", fontsize=13.5)
+    a.grid(axis="x", visible=False)
+    a.legend(loc="upper center", bbox_to_anchor=(0.5, -0.12), ncol=3, fontsize=11)
+    pairs = [("Mezcla de dos\n(v4 + Ridge kmunet)", _row("", V[("mix2_kmunet", "test")]), _row("", V[("mix2_kmunet", "holdout")])),
+             ("Mezcla de tres\n(+ transformer)", _row("", V[("mix3_kmunet", "test")]), _row("", V[("mix3_kmunet", "holdout")])),
+             ("Ridge kmunet solo", _row("", V[("ridge_kmunet", "test")]), _row("", V[("ridge_kmunet", "holdout")])),
+             ("Transformer solo (attn)", None, _row("", V[("attn", "holdout")]))]
+    _test_vs_holdout(b, pairs, xlim=(-14, 52))
+    b.set_title("Contra el ensemble v4", fontsize=13.5)
+    b.set_xlabel("Cambio de TIMSE_90d (todos los leads, IC 95 %)")
+    fig.tight_layout(rect=(0, 0.05, 1, 1))
+    note(fig, "Transformer solo en test: 0.0 % vs v4 (empate; IC no impreso). Fuente: blend_runs.py --c y --holdout (24 oct), catálogo §3–§4.")
+    fig.savefig(out / "f18_three_way.png")
+
+
+def f19_x5c_ablation(R, comp, out):
+    """Transformer X5c: attention share per token group vs damage when the group is broken."""
+    d = SCREEN["x5c_groups"].copy()
+    nim = SCREEN["x5c_no_images"]
+    d.loc[len(d)] = ["Todas las imágenes (quitadas)", np.nan, np.nan, nim[0], nim[1], nim[2]]
+    y = np.arange(len(d))[::-1]
+    fig, (a, b) = plt.subplots(1, 2, figsize=(13.5, 5.4), sharey=True)
+    a.barh(y + 0.18, d.uniform, height=0.34, color="#D9D6CE", label="si fuera uniforme")
+    a.barh(y - 0.18, d.attn48, height=0.34, color=IMG, label="atención real (lead 48 h)")
+    for yi, v in zip(y - 0.18, d.attn48):
+        if np.isnan(v):
+            a.text(0.8, yi + 0.18, "— (no es un grupo de tokens)", va="center", fontsize=11, color=MUTED)
+            continue
+        a.text(v + 0.6, yi, f"{v:.0f} %" if v >= 1 else f"{v:.1f} %", va="center", fontsize=11, color=INK2)
+    a.set_yticks(y, d.group)
+    a.set_xlim(0, 45)
+    a.set_xlabel("Parte de la atención (%)")
+    a.set_title("Dónde mira (atención)", fontsize=13.5)
+    a.grid(axis="y", visible=False)
+    a.legend(loc="lower right", fontsize=11)
+    clip = 12
+    for yi, (_, r) in zip(y, d.iterrows()):
+        v, lo, hi = r.abl, r.abl_lo, r.abl_hi
+        sig = lo > 0
+        b.barh(yi, min(v, clip), height=0.5, color=IMG if sig else "#B9C9DB")
+        if v > clip:
+            b.text(clip - 0.2, yi, f"+{v:.0f} % →", va="center", ha="right", fontsize=12, color="white", fontweight="bold")
+        else:
+            b.plot([max(lo, -2), hi], [yi, yi], color=INK2, lw=1.4)
+            b.text(max(hi, v) + 0.3, yi, pct(v), va="center", fontsize=11, color=INK2)
+    b.axvline(0, color=INK2, lw=1.2)
+    b.set_xlim(-2, clip)
+    b.xaxis.set_major_formatter(PCT_AXIS)
+    b.set_xlabel("Cuánto empeora el TIMSE_90d al romper el grupo")
+    b.set_title("Qué usa de verdad (ablación)", fontsize=13.5)
+    b.grid(axis="y", visible=False)
+    fig.tight_layout(rect=(0, 0.05, 1, 1))
+    note(fig, "Transformer X5c, test. Ablación = permutar el grupo entre emisiones; azul fuerte = IC 95 % sobre 0. Fuente: attn_ablation.py y attn_attribution.py (24 oct), catálogo §4.")
+    fig.savefig(out / "f19_x5c_ablation.png")
+
+
+def f20_vs_candidate(R, comp, out):
+    """Every refinement tried against the 24 Oct candidate blend (v4 + Ridge kmunet), test."""
+    rows = [_row(r[0], r[1:]) for r in SCREEN["vs_candidate"]]
+    fig, ax = plt.subplots(figsize=(11.5, 5.8))
+    forest(ax, rows, xlim=(-3.5, 3.5))
+    ax.xaxis.set_major_locator(matplotlib.ticker.MultipleLocator(1))
+    ax.set_xlabel("Cambio de TIMSE_90d vs la mezcla v4 + Ridge kmunet (todos los leads, IC 95 %)   ← mejor · peor →")
+    verdict_legend(ax)
+    fig.tight_layout(rect=(0, 0.04, 1, 1))
+    note(fig, "Test 2021-04 → 2025-03 (16 bloques); pesos de cada mezcla elegidos en validación 2017–2020. Fuente: blend_runs.py --alt / --alt-pair / --calib, catálogo §4.")
+    fig.savefig(out / "f20_vs_candidate.png")
+
+
+def f21_compression(R, comp, out):
+    """X3h: adding compression features of ACE to each model family of v4 (v4h vs v4), test."""
+    rows = [_row(f"{r[0]}  ({r[1]:,} → {r[2]:,})", r[3:]) for r in SCREEN["x3h_families"]]
+    fig, ax = plt.subplots(figsize=(10.5, 4.6))
+    forest(ax, rows, xlim=(-2.5, 1.5))
+    ax.xaxis.set_major_locator(matplotlib.ticker.MultipleLocator(0.5))
+    ax.set_xlabel("Cambio de TIMSE_90d al agregar compresión (v4h vs v4)   ← mejor · peor →")
+    verdict_legend(ax)
+    fig.tight_layout(rect=(0, 0.05, 1, 1))
+    note(fig, "Test, 16 bloques, todos los leads; entre paréntesis TIMSE_90d sin → con. Fuente: compare_runs.py (25 oct), catálogo §4 X3h.")
+    fig.savefig(out / "f21_compression.png")
+
+
+def f22_more_data(R, comp, out):
+    """X9: blend weights depend on the validation period; the Ridge with images generalizes better with more data."""
+    W = SCREEN["x9_weights"]
+    fig, (a, b) = plt.subplots(1, 2, figsize=(13.5, 4.9), gridspec_kw={"width_ratios": [1.2, 1]})
+    x = np.arange(3)
+    w = 0.26
+    for k, ((lab, v), c) in enumerate(zip(W.items(), [MIX, "#86B6EF", "#104281"])):
+        a.bar(x + (k - 1) * (w + 0.02), np.array(v) * 100, width=w, color=c, label=lab)
+        for xi, vi in zip(x + (k - 1) * (w + 0.02), v):
+            a.text(xi, vi * 100 + 1.5, f"{vi * 100:.0f}", ha="center", fontsize=10.5, color=INK2)
+    a.set_xticks(x, ["1–24 h", "25–48 h", "49–72 h"])
+    a.set_ylim(0, 90)
+    a.set_ylabel("Peso de v4 en la mezcla (%)")
+    a.set_title("El peso depende del período de validación", fontsize=13.5)
+    a.grid(axis="x", visible=False)
+    a.legend(loc="upper right", fontsize=10.5)
+    rows = [_row(r[0], r[1:]) for r in SCREEN["x9_ridge_holdout"]]
+    forest(b, rows, xlim=(-12, 42))
+    b.set_title("Ridge con imágenes solo, en el holdout", fontsize=13.5)
+    b.set_xlabel("Cambio de TIMSE_90d vs v4 (IC 95 %)")
+    fig.tight_layout(rect=(0, 0.05, 1, 1))
+    note(fig, "X9: train hasta 2022-06, validación 2022-10 → 2023-12, test 2024-04 → 2025-03. Fuente: catálogo §4 X9 (25 oct).")
+    fig.savefig(out / "f22_more_data.png")
+
+
+def f23_holdout_blocks_mix3(R, comp, out):
+    """Holdout block by block: two-way vs three-way blend against v4."""
+    d = SCREEN["holdout_blocks"]
+    x = np.arange(len(d))
+    w = 0.36
+    fig, ax = plt.subplots(figsize=(12, 4.9))
+    ax.bar(x - w / 2 - 0.01, d.rel_mix_kmunet, width=w, color=MIX, label="mezcla de dos (v4 + Ridge kmunet)")
+    ax.bar(x + w / 2 + 0.01, d.rel_mix3_kmunet, width=w, color="#5A6270", label="mezcla de tres (+ transformer)")
+    for xi, v in zip(x + w / 2, d.rel_mix3_kmunet):
+        ax.text(xi, v + (0.8 if v >= 0 else -0.8), pct(v), ha="center", va="bottom" if v >= 0 else "top", fontsize=11, color=INK)
+    ax.axhline(0, color=INK2, lw=1.2)
+    mes = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
+    lab = [f"{mes[pd.Timestamp(s).month - 1]} {pd.Timestamp(s).year}" for s in d.block_start]
+    lab[0] += "\n(parcial)"
+    lab[-1] += "\n(en curso)"
+    lab[2] += "\n(CME)"
+    ax.set_xticks(x, lab)
+    ax.set_ylim(-24, 32)
+    ax.set_ylabel("Cambio de TIMSE vs v4 en el bloque")
+    ax.yaxis.set_major_formatter(PCT_AXIS)
+    ax.grid(axis="x", visible=False)
+    ax.legend(loc="upper right", fontsize=11.5)
+    fig.tight_layout(rect=(0, 0.05, 1, 1))
+    note(fig, "Holdout por bloque de 90 d. Fuente: blend_runs.py --holdout y --c --holdout (24 oct), catálogo §4.")
+    fig.savefig(out / "f23_holdout_blocks_mix3.png")
+
+
+def f24_nrt_parity(R, comp, out):
+    """X7: near-real-time images vs the final archive, features and forecast."""
+    d = SCREEN["nrt_features"]
+    y = np.arange(len(d))[::-1]
+    fig, (a, b) = plt.subplots(1, 2, figsize=(13.5, 4.8), gridspec_kw={"width_ratios": [1.6, 1]})
+    a.barh(y, d["max"], height=0.5, color="#B9C9DB", label="máximo")
+    a.scatter(d["mean"], y, s=70, color=IMG, edgecolor="white", linewidth=2, zorder=3, label="medio")
+    for yi, m in zip(y, d["max"]):
+        a.text(m + 0.004, yi, f"{m:.3f}", va="center", fontsize=10.5, color=INK2)
+    a.set_yticks(y, d.feature)
+    a.set_xlim(0, 0.26)
+    a.set_xlabel("Diferencia NRT − final (en desviaciones estándar de 2010–2016)")
+    a.set_title("Las features casi no cambian", fontsize=13.5)
+    a.grid(axis="y", visible=False)
+    a.legend(loc="lower right", fontsize=11)
+    iou = SCREEN["nrt_iou"]
+    a.text(0.98, 0.42, f"IoU de la máscara kmunet\nNRT vs final: mediana {iou[0]:.3f},\nmínimo {iou[1]:.3f}",
+           transform=a.transAxes, ha="right", fontsize=11.5, color=INK, bbox=dict(boxstyle="round,pad=0.4", fc="#F3F1EC", ec="none"))
+    v = SCREEN["nrt_forecast_change_max"]
+    b.bar(np.arange(3), v, width=0.55, color=IMG)
+    for i, vi in enumerate(v):
+        b.text(i, vi + 0.03, f"{vi:.1f} km/s", ha="center", fontsize=11.5, color=INK)
+    b.set_xticks(np.arange(3), ["1–24 h", "25–48 h", "49–72 h"])
+    b.set_ylim(0, 1.2)
+    b.set_ylabel("Cambio máximo del pronóstico (km/s)")
+    b.set_title("El pronóstico del Ridge tampoco", fontsize=13.5)
+    b.grid(axis="x", visible=False)
+    b.text(1, 1.08, "Para comparar: el RMSE del modelo es ~78 km/s", ha="center", fontsize=11, color=INK2)
+    fig.tight_layout(rect=(0, 0.05, 1, 1))
+    note(fig, "60 horas de sep–oct 2026; imagen NRT a 60 s de la final. Fuente: nrt_parity.py (24 oct), catálogo §4 X7.")
+    fig.savefig(out / "f24_nrt_parity.png")
+
+
+MES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
+
+
+def _month_labels(starts, sep=" ", short_year=True):
+    out = []
+    for s in starts:
+        t = pd.Timestamp(s)
+        out.append(f"{MES[t.month - 1]}{sep}{str(t.year)[2:] if short_year else t.year}")
+    return out
+
+
+def f25_weekend(R, comp, out):
+    """Everything tried on 25-26 Oct against the candidate; only the regime correction passes."""
+    rows = []
+    for lab, t in SCREEN["weekend"]:
+        if t is None:
+            rows.append({"label": lab, "header": True})
+            continue
+        r = _row(lab, t)
+        r["color"] = IMG
+        rows.append(r)
+    fig, ax = plt.subplots(figsize=(11.5, 5.6))
+    forest(ax, rows, xlim=(-6.5, 2.5))
+    ax.xaxis.set_major_locator(matplotlib.ticker.MultipleLocator(1))
+    ax.set_xlabel("Cambio de TIMSE_90d vs la referencia de cada grupo (todos los leads, IC 95 %)   ← mejor · peor →")
+    verdict_legend(ax)
+    fig.tight_layout(rect=(0, 0.04, 1, 1))
+    note(fig, "Test 2021-04 → 2025-03 (16 bloques); pesos y λ elegidos en validación 2017–2020. Pesos suavizados: IC > 0 (peor, 6/16 mejores). Fuente: blend_runs.py, catálogo §3 (25–26 oct).")
+    fig.savefig(out / "f25_weekend.png")
+
+
+def f26_regime(R, comp, out):
+    """X3e-2: the fast-wind detector (AUC by lead) and the regime correction block by block."""
+    g = SCREEN["regime"]
+    auc, b = g["auc"], g["blocks"]
+    fig, (a, c) = plt.subplots(1, 2, figsize=(14, 5.0), gridspec_kw={"width_ratios": [1, 1.9]})
+    a.plot(auc.lead, auc.val, color=REF, lw=2.4, marker="o", ms=7, label="validación 2017–2020")
+    a.plot(auc.lead, auc.test, color=MIX, lw=2.4, marker="o", ms=7, label="test 2021–2025")
+    for x, v in zip(auc.lead, auc.test):
+        a.text(x, v - 0.017, f"{v:.2f}", ha="center", va="top", fontsize=10.5, color=INK)
+    a.set_xticks([6, 12, 24, 36, 48, 60, 72])
+    a.set_ylim(0.70, 1.0)
+    a.set_xlabel("Lead (h)")
+    a.set_ylabel("AUC del detector P(V ≥ 550 km/s)")
+    a.set_title("El detector sabe cuándo, sobre todo cerca", fontsize=13.5)
+    a.legend(loc="lower left", fontsize=11)
+    a.axhline(0.5, color=AXIS)
+    rel = (b.reg / b.cand - 1) * 100
+    x = np.arange(len(b))
+    c.bar(x, rel, width=0.62, color=[IMG if v < 0 else MIX for v in rel])
+    for xi, v in zip(x, rel):
+        if abs(v) > 3:
+            c.text(xi, v + (0.5 if v > 0 else -0.5), pct(v), ha="center", va="bottom" if v > 0 else "top", fontsize=10.5, color=INK)
+    c.axhline(0, color=INK2, lw=1.2)
+    m = g["vs_cand"]
+    c.axhline(m[0], color=IMG, lw=1.2, ls=(0, (4, 3)))
+    c.text(-0.4, 8.6, f"media (línea punteada) {pct(m[0], 2)} [{pct(m[1])}, {pct(m[2])}], {m[3]}/{m[4]} bloques",
+           ha="left", va="center", fontsize=11.5, color=IMG)
+    c.set_xticks(x, _month_labels(b.block_start, "\n"), fontsize=10.5)
+    c.set_ylim(-17.5, 10)
+    c.yaxis.set_major_formatter(PCT_AXIS)
+    c.set_ylabel("Cambio de TIMSE en el bloque")
+    c.set_title("Régimen vs la mezcla sin régimen, bloque a bloque (λ ≤ 1)", fontsize=13.5)
+    c.grid(axis="x", visible=False)
+    fig.tight_layout(rect=(0, 0.05, 1, 1))
+    note(fig, "Detector: XGBoost por lead; experto: Ridge entrenado con V ≥ 500 km/s; y' = y + λ·p·(experto − y). Fuente: train_regime.py, blend_runs.py --regime --blocks (25 oct), catálogo §4.")
+    fig.savefig(out / "f26_regime.png")
+
+
+def f27_regime_errors(R, comp, out):
+    """Where the regime gains and loses: detection skill by lead and the exact decomposition by observed speed."""
+    e, d = SCREEN["regime_events"], SCREEN["regime_decomp"]
+    fig, (a, c) = plt.subplots(1, 2, figsize=(14, 5.1), gridspec_kw={"width_ratios": [1, 2]})
+    x = np.arange(len(e))
+    w = 0.36
+    a.bar(x - w / 2 - 0.01, e.pod, width=w, color=IMG, label="POD (detección)")
+    a.bar(x + w / 2 + 0.01, e.far, width=w, color=MIX, label="FAR (falsas alarmas)")
+    for xi, p, f, t in zip(x, e.pod, e.far, e.timing):
+        a.text(xi - w / 2, p + 0.012, f"{p:.2f}", ha="center", fontsize=10.5)
+        a.text(xi + w / 2, f + 0.012, f"{f:.2f}", ha="center", fontsize=10.5)
+        a.text(xi, 0.70, f"{t} %", ha="center", fontsize=12.5, fontweight="bold", color=INK)
+    a.text(1, 0.78, "Falsas alarmas que son error de tiempo\n(hubo viento rápido a ±24 h)", ha="center", fontsize=10.5, color=INK2)
+    a.set_xticks(x, [f"{l} h" for l in e.lead])
+    a.set_ylim(0, 0.9)
+    a.set_title("Detecta poco y avisa a destiempo", fontsize=13.5)
+    a.legend(loc="upper left", fontsize=10.5, bbox_to_anchor=(0, 0.66))
+    a.grid(axis="x", visible=False)
+    xb = np.arange(len(d))
+    pos = np.zeros(len(d))
+    neg = np.zeros(len(d))
+    for col, color, lab in [("slow", MIX, "V < 450 km/s"), ("mid", "#B9C9DB", "450–550"), ("fast", IMG, "V ≥ 550")]:
+        v = d[col].to_numpy()
+        base = np.where(v >= 0, pos, neg)
+        c.bar(xb, v, bottom=base, width=0.66, color=color, label=lab)
+        pos += np.where(v >= 0, v, 0)
+        neg += np.where(v < 0, v, 0)
+    c.scatter(xb, d.total, marker="D", s=34, color=INK, zorder=4, label="cambio total")
+    c.axhline(0, color=INK2, lw=1.2)
+    lab = _month_labels(d.block_start, "\n")
+    lab[-1] += "*"
+    c.set_xticks(xb, lab, fontsize=10)
+    c.yaxis.set_major_formatter(PCT_AXIS)
+    c.set_ylabel("Aporte al cambio de TIMSE (% de la mezcla)")
+    c.set_title("Cuesta con viento lento siempre; gana con el rápido en 16 de 17 bloques", fontsize=13.5)
+    c.legend(loc="upper center", bbox_to_anchor=(0.5, -0.17), ncol=4, fontsize=10.5)
+    c.set_ylim(-17, 14)
+    c.grid(axis="x", visible=False)
+    fig.tight_layout(rect=(0, 0.05, 1, 1))
+    note(fig, "Test; alarma = p ≥ 0.5, evento = V ≥ 550. * bloque parcial 2025-02-18. Descomposición exacta del TIMSE por V observada. Fuente: blend_runs.py --regime --events (26 oct), catálogo §4.")
+    fig.savefig(out / "f27_regime_errors.png")
+
+
+def f28_ace_latency(R, comp, out):
+    """Timeline for t0 = 06:00 UTC: which ACE hourly rows exist at t0, what training assumed, and the rtsw fill."""
+    fig, ax = plt.subplots(figsize=(13.5, 5.0))
+    ax.set_xlim(2.6, 7.2)
+    ax.set_ylim(-0.4, 4.4)
+    ax.grid(False)
+    for s in ["left", "bottom"]:
+        ax.spines[s].set_visible(False)
+    ax.set_yticks([])
+    hours = [3, 4, 5, 6, 7]
+    ax.set_xticks(hours, [f"{h:02d}:00" for h in hours], fontsize=12.5)
+    ax.axvline(6, color=INK, lw=2)
+    ax.text(6.03, 4.25, "t0 = 06:00", fontsize=13, fontweight="bold", va="center")
+    pub = 77 / 60
+    rows = [(3, "fila 03:00", True), (4, "fila 04:00", True), (5, "fila 05:00", False)]
+    for i, (h, lab, ok) in enumerate(rows):
+        y = 3.4 - i * 0.9
+        col = IMG if ok else MIX
+        ax.add_patch(matplotlib.patches.Rectangle((h, y - 0.22), 1, 0.44, color=col, alpha=0.85 if ok else 0.35, lw=0))
+        ax.text(h + 0.5, y, f"{lab} (promedio {h:02d}:00–{h:02d}:59)", ha="center", va="center", fontsize=11.5,
+                color="white" if ok else INK)
+        t_pub = h + pub
+        ax.plot([t_pub], [y], marker="v", ms=11, color=INK, zorder=4)
+        ax.text(t_pub + 0.04, y + 0.3, f"publicada ~{int(t_pub):02d}:{round((t_pub % 1) * 60):02d}"
+                + ("" if ok else " → después de t0"), fontsize=11, color=INK if ok else "#A4500C", fontweight="normal" if ok else "bold")
+    y = 0.7
+    ax.add_patch(matplotlib.patches.Rectangle((5, y - 0.2), 0.75, 0.4, color=ALT, alpha=0.8, lw=0))
+    ax.text(5.375, y, "minutos rtsw ≤ t0 − 15 min", ha="center", va="center", fontsize=11, color="white")
+    ax.text(3.0, y, "Relleno en vivo: la hora 05:00 se\nreconstruye con el JSON de 1 minuto", va="center", fontsize=11.5, color=INK)
+    ax.annotate("", xy=(5.0, 1.15), xytext=(5.0, 1.62), arrowprops=dict(arrowstyle="->", color=INK2, lw=1.4))
+    ax.text(2.65, 0.0, "Entrenamiento: supone la fila 05:00 disponible en t0 (lag 1 h).  En vivo, sin relleno, la última fila es la 04:00.",
+            fontsize=11.5, color=INK2)
+    fig.tight_layout(rect=(0, 0.05, 1, 1))
+    note(fig, "Publicación ≈ t + 1 h 17 min (F0); la sonda del 26–27 oct vio emisiones a ~HH:10 que a veces saltan una hora, y el JSON de 1 minuto con retraso máx. 13.6 min. Fuente: catálogo §3–4.")
+    fig.savefig(out / "f28_ace_latency.png")
+
+
+def _paired_bars(ax, items, xlim, title, colors=(MIX, "#F2B98A"), labels=("leads 1–24", "todos los leads")):
+    """items: (label, all_leads, leads_1_24[, verdict_all]). Two horizontal bars per item."""
+    y = np.arange(len(items))[::-1] * 1.0
+    h = 0.36
+    for yi, it in zip(y, items):
+        lab, a_all, a_24 = it[:3]
+        ax.barh(yi + h / 2 + 0.01, a_24, height=h, color=colors[0])
+        ax.barh(yi - h / 2 - 0.01, a_all, height=h, color=colors[1],
+                hatch="//" if len(it) > 3 and it[3] == "tie" else None, edgecolor="white", lw=0)
+        nd = lambda v: 2 if round(v, 1) != round(v, 2) else 1  # noqa: E731  literal decimals of the catalog
+        ax.text(a_24 + xlim[1] * 0.012, yi + h / 2, pct(a_24, nd(a_24)), va="center", fontsize=11, color=INK, fontweight="bold")
+        ax.text(a_all + xlim[1] * 0.012, yi - h / 2, pct(a_all, nd(a_all)), va="center", fontsize=10.5, color=INK2)
+    ax.set_yticks(y, [it[0] for it in items])
+    ax.set_xlim(*xlim)
+    ax.axvline(0, color=INK2, lw=1.2)
+    ax.xaxis.set_major_formatter(PCT_AXIS)
+    ax.grid(axis="y", visible=False)
+    ax.set_title(title, fontsize=13.5)
+    hs = [matplotlib.patches.Patch(color=colors[0], label=labels[0]), matplotlib.patches.Patch(color=colors[1], label=labels[1])]
+    return hs
+
+
+def f29_live_costs(R, comp, out):
+    """X7: what each live failure costs against the ideal candidate (test)."""
+    fig, (a, c) = plt.subplots(1, 2, figsize=(14, 5.2), gridspec_kw={"width_ratios": [1.15, 1]})
+    hs = _paired_bars(a, SCREEN["x7_ace_gaps"], (0, 175), "Horas de ACE que faltan hasta t0")
+    a.set_xlabel("Peor que la candidata ideal (TIMSE_90d)")
+    _paired_bars(c, SCREEN["x7_images"], (0, 13), "Imágenes viejas o ausentes")
+    c.set_xlabel("Peor que la candidata ideal (TIMSE_90d)")
+    hs.append(matplotlib.patches.Patch(facecolor="#F2B98A", hatch="//", edgecolor="white", label="empate (todos los leads)"))
+    fig.legend(handles=hs, loc="lower center", ncol=3, bbox_to_anchor=(0.5, 0.045), fontsize=11.5)
+    fig.tight_layout(rect=(0, 0.11, 1, 1))
+    note(fig, "Test, 16 bloques, 5,832 t0; candidata ideal TIMSE_90d 7,013 (status 0). Ojo: escalas distintas. Fuente: scripts/live/x7_stress.py (26 oct), catálogo §4 X7.")
+    fig.savefig(out / "f29_live_costs.png")
+
+
+def f30_rtsw_fill(R, comp, out):
+    """X7: rebuilding the unpublished last hour with the 1-minute SWPC JSON recovers most of the cost."""
+    fig, ax = plt.subplots(figsize=(11.5, 4.9))
+    items = SCREEN["x7_fill"]
+    hs = _paired_bars(ax, items, (0, 6.4), "")
+    ax.set_xlabel("Peor que la candidata ideal (TIMSE_90d)")
+    ax.legend(handles=hs, loc="upper right", fontsize=11.5)
+    fig.tight_layout(rect=(0, 0.05, 1, 1))
+    note(fig, "Test, 16 bloques. Relleno exacto vs sin la última hora en 1–24 h: −3.51 % [−5.98, −0.23], mejora. Fuente: x7_stress.py --variants ... --out x7_fill (26 oct), catálogo §4.")
+    fig.savefig(out / "f30_rtsw_fill.png")
+
+
+def f31_status8(R, comp, out):
+    """Status <= 8: ACE hours flagged 1-8 that carry values; using them closes gaps and never loses."""
+    g = SCREEN["gap_freq"]
+    fig, (a, c) = plt.subplots(1, 2, figsize=(14, 5.0), gridspec_kw={"width_ratios": [1, 1.25]})
+    cols = [("g0", "sin hueco", "#D9D6CE"), ("g1", "1 h", "#86B6EF"), ("g2_5", "2–5 h", "#2A78D6"),
+            ("g6_11", "6–11 h", "#104281"), ("g12p", "≥ 12 h", MIX)]
+    ypos = [5.2, 4.6, 3.2, 2.6, 1.2, 0.6]
+    left = np.zeros(len(g))
+    for col, lab, color in cols:
+        v = g[col].to_numpy()
+        a.barh(ypos, v, left=left, height=0.5, color=color, label=lab)
+        left += v
+    for yp, v in zip(ypos, g.g0):
+        a.text(v - 1.2, yp, f"{v:.1f} %", ha="right", va="center", fontsize=10.5, color=INK)
+    a.set_yticks(ypos, [f"{p} · {s}" for p, s in zip(g.period, g.status)], fontsize=11.5)
+    a.set_xlim(60, 100.5)
+    a.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:.0f} %"))
+    a.set_xlabel("Parte de los t0 (eje desde 60 %)")
+    a.set_title("Huecos de ACE hasta t0 − 1 h", fontsize=13.5)
+    a.grid(axis="y", visible=False)
+    a.legend(loc="upper center", bbox_to_anchor=(0.45, -0.17), ncol=5, fontsize=10.5, handlelength=1.2, columnspacing=1)
+    rows = []
+    for lab, (rel, lo, hi, worse, v) in SCREEN["s8"]:
+        rows.append({"label": lab, "rel": rel, "lo": lo, "hi": hi, "better": v == "better", "color": IMG,
+                     "right": f"{pct(rel, 2)}   {worse} peores"})
+    forest(c, rows, xlim=(-4.5, 2.4))
+    c.set_title("Candidata s8 vs la de status 0, según el objetivo", fontsize=13.5)
+    c.set_xlabel("Cambio de TIMSE_90d (IC 95 %)   ← mejor · peor →")
+    c.xaxis.set_major_locator(matplotlib.ticker.MultipleLocator(1))
+    fig.tight_layout(rect=(0, 0.05, 1, 1))
+    note(fig, "Status 0 = nominal; 1–8 = 'bad data record' pero con valores (~11.8 % de las horas 2021–2025). 'Peores' = bloques de 16 donde s8 pierde. Fuente: s8_compare.py (27 oct), x7b gap_frequency (26 y 29 oct).")
+    fig.savefig(out / "f31_status8.png")
+
+
+def f32_gap_backups(R, comp, out):
+    """X7b with s8 systems: specialist models trained without the last 6 or 12 hours cut the cost of long ACE gaps."""
+    g = SCREEN["x7b_s8"]
+    gaps = g["gaps"]
+    x = np.arange(len(gaps))
+    fig, axes = plt.subplots(1, 2, figsize=(14, 5.0))
+    for ax, leads, title in [(axes[0], "1-72", "Todos los leads"), (axes[1], "1-24", "Leads 1–24 h")]:
+        for sysname, color, lab in [("cand_s8", MIX, "candidata"), ("lag7_s8", IMG, "lag7 (sin las últimas 6 h)"),
+                                    ("lag13_s8", "#104281", "lag13 (sin las últimas 12 h)")]:
+            v = np.array([np.nan if t is None else t for t in g[(leads, sysname)]], dtype=float)
+            ax.plot(x, v, color=color, lw=2.6, marker="o", ms=7, label=lab)
+            last = np.where(~np.isnan(v))[0][-1]
+            ax.text(x[last] + 0.12, v[last], f"{v[last]:,.0f}", va="center", fontsize=11, color=color)
+        ax.set_xticks(x, [f"{h} h" for h in gaps])
+        ax.set_xlim(-0.3, len(gaps) - 0.2)
+        ax.set_xlabel("Horas de ACE que faltan antes de t0 − 1 h")
+        ax.set_title(title, fontsize=13.5)
+        ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:,.0f}"))
+        ax.grid(axis="x", visible=False)
+    axes[0].set_ylabel("TIMSE_90d en test")
+    axes[0].legend(loc="upper left", fontsize=11)
+    fig.tight_layout(rect=(0, 0.05, 1, 1))
+    note(fig, "Sistemas s8 (status ≤ 8), test 16 bloques, objetivo status ≤ 8. Todas las comparaciones lag vs candidata con el mismo hueco son mejoras. Fuente: x7b_gaps.py --systems cand_s8,lag7_s8,lag13_s8 (29 oct).")
+    fig.savefig(out / "f32_gap_backups.png")
+
+
+def f33_shadow(R, comp, out):
+    """Shadow run 1 (27 Oct, bundle v2) scored against ACE: MAE per issue time vs persistence and 27-day recurrence."""
+    d = SCREEN["shadow"]
+    x = np.arange(len(d))
+    w = 0.26
+    fig, ax = plt.subplots(figsize=(11.5, 4.9))
+    for k, (col, lab, color) in enumerate([("model", "candidata (en vivo)", MIX), ("persistence", "persistencia", REF),
+                                           ("recurrence", "recurrencia 27 d", "#C9C6BC")]):
+        xs = x + (k - 1) * (w + 0.02)
+        ax.bar(xs, d[col], width=w, color=color, label=lab)
+        for xi, v in zip(xs, d[col]):
+            ax.text(xi, v + 1.2, f"{v:.1f}", ha="center", fontsize=10.5, color=INK if col == "model" else INK2,
+                    fontweight="bold" if col == "model" else "normal")
+    ax.axvline(2.5, color=AXIS, lw=1)
+    ax.set_xticks(x, d.t0)
+    ax.set_ylim(0, 112)
+    ax.set_ylabel("MAE (km/s)")
+    ax.legend(loc="upper left", ncol=3, fontsize=11.5)
+    ax.grid(axis="x", visible=False)
+    fig.tight_layout(rect=(0, 0.05, 1, 1))
+    note(fig, "Parcial: observado hasta el 29 oct 14 UTC, 115 pares (objetivo status ≤ 8). Viento lento bajando de ~434 a ~368 km/s. Fuente: scripts/live/shadow_score.py (29 oct), catálogo §4.")
+    fig.savefig(out / "f33_shadow.png")
+
+
+def f34_omni(R, comp, out):
+    """X10 OMNI: the ACE density drifts against OMNI, and more solar cycles tie with the candidate."""
+    dd, b = SCREEN["omni_density"], SCREEN["omni_blocks"]
+    fig, (a, c) = plt.subplots(1, 2, figsize=(14, 4.9), gridspec_kw={"width_ratios": [1, 1.5]})
+    a.plot(dd.year, dd.ratio, color=IMG, lw=2.6, marker="o", ms=6)
+    for yr in [2000, 2011, 2016]:
+        v = dd.set_index("year").ratio[yr]
+        a.text(yr, v + 0.03, f"{v:.2f}", ha="center", fontsize=11, color=INK)
+    a.set_ylim(0.3, 1.0)
+    a.set_xticks([2000, 2004, 2008, 2012, 2016])
+    a.set_ylabel("Densidad ACE / OMNI (mediana del año)")
+    a.set_title("La densidad de ACE se desvía de OMNI", fontsize=13.5)
+    a.grid(axis="x", visible=False)
+    rel = (b.omni / b.cand - 1) * 100
+    x = np.arange(len(b))
+    c.bar(x, rel, width=0.62, color=[IMG if v < 0 else MIX for v in rel])
+    c.axhline(0, color=INK2, lw=1.2)
+    c.axhline(-1.3, color=IMG, lw=1.2, ls=(0, (4, 3)))
+    c.text(len(b) - 0.5, 4.9, "media (punteada) −1.3 % [−2.6, +0.1], 12/16: empate", ha="right", va="center", fontsize=11, color=IMG)
+    c.set_xticks(x, _month_labels([s + "-01" for s in b.block_start], "\n"), fontsize=10.5)
+    c.yaxis.set_major_formatter(PCT_AXIS)
+    c.set_ylim(-9, 5.8)
+    c.set_ylabel("Mezcla OMNI vs candidata (TIMSE)")
+    c.set_title("Entrenar desde 1973: empata con la candidata", fontsize=13.5)
+    c.grid(axis="x", visible=False)
+    fig.tight_layout(rect=(0, 0.05, 1, 1))
+    note(fig, "OMNI2 horario (NASA SPDF); N y T antes de 2000 llevados a la escala de ACE con una curva en V. Barras: cociente de TIMSE por bloque. Fuente: v4oh_insitu, blend_runs.py (25–26 oct), catálogo §4 X10.")
+    fig.savefig(out / "f34_omni.png")
+
+
 FIGURES = {f.__name__.split("_")[0]: f for f in [
     f01_timse_ladder, f02_extractors_iou, f03_qc_panel, f04_x3_forest, f05_gain_by_lead, f06_bias_by_speed,
     f07_events, f08_attribution_map, f09_contrib_by_speed, f10_blend_weights, f11_test_vs_holdout,
-    f12_holdout_blocks, f13_x3b_families, f14_k_factor, f15_dead_ends, f16_holdout_diagnosis, f17_unet_training]}
+    f12_holdout_blocks, f13_x3b_families, f14_k_factor, f15_dead_ends, f16_holdout_diagnosis, f17_unet_training,
+    f18_three_way, f19_x5c_ablation, f20_vs_candidate, f21_compression, f22_more_data, f23_holdout_blocks_mix3,
+    f24_nrt_parity, f25_weekend, f26_regime, f27_regime_errors, f28_ace_latency, f29_live_costs, f30_rtsw_fill,
+    f31_status8, f32_gap_backups, f33_shadow, f34_omni]}
 
 
 def default_results():

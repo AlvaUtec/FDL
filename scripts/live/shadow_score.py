@@ -92,9 +92,8 @@ def main():
     now = pd.Timestamp.now(tz="UTC")
     t_first = min(r["t0"] for r in fc) - pd.Timedelta(days=28)
     months = pd.period_range(t_first.tz_localize(None).to_period("M"), now.tz_localize(None).to_period("M"), freq="M")
-    for f in work.glob("*.txt"):                      # the current month changes every hour: always fresh
-        if f.name.startswith(f"{now.year:04d}{now.month:02d}"):
-            f.unlink()
+    for f in work.glob("*.txt"):                      # files are rewritten every hour (and the previous month keeps
+        f.unlink()                                    # growing until it ends): never reuse a cached copy (bug, 2 Nov)
     obs = {k: observed(months, work, sm) for k, sm in (("obs_s0", 0), ("obs_s8", 8))}
     print(f"observed ACE up to {obs['obs_s8'].last_valid_index()} (downloaded {now:%Y-%m-%d %H:%M} UTC); "
           f"{len(fc)} shadow forecasts", flush=True)

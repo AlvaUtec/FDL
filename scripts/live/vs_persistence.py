@@ -30,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from x7_stress import load_preds  # noqa: E402
 
+from swp.eval.paired import block_table, paired, verdict  # noqa: E402
 from swp.features import dataset as D  # noqa: E402
 from swp.live import blend as BL  # noqa: E402
 from swp.paths import RESULTS  # noqa: E402
@@ -90,6 +91,15 @@ def main():
     print(f"{a.split}: {len(t0)} issue times (>= 24 observed leads); candidate {w['ensemble']} + {w['image_ridge']} "
           f"+ regime, w {w['w_ensemble']}, lambda {w['lambda']}; persistence = last speed before t0")
     print(df.round(1).to_string(index=False))
+    # the official metric on the same issue times: MAE treats every hour alike, TIMSE weighs fast wind much more
+    print("\nTIMSE_90d (official metric, 90-day blocks) on the same issue times:")
+    for leads, sl in (("1-72", slice(0, H)), ("1-24", slice(0, 24))):
+        tab = block_table(Y[:, sl], {"cand": C[:, sl], "persistence": pers[:, sl]}, t0)
+        r = paired(tab, "cand", "persistence")
+        if r.get("n_blocks"):
+            print(f"  leads {leads}: cand {r['TIMSE_cand']:,.0f} vs persistence {r['TIMSE_ref']:,.0f}: "
+                  f"{100 * r['mean_rel']:+.1f} % [{100 * r['ci_lo']:+.1f}, {100 * r['ci_hi']:+.1f}], "
+                  f"cand better in {r['frac_blocks_better'] * r['n_blocks']:.0f}/{r['n_blocks']} blocks ({verdict(r)})")
     out = RESULTS / "x7_s8" / f"vs_persistence_{a.split}.csv"
     df.to_csv(out, index=False)
     print("->", out)

@@ -13,6 +13,9 @@ Variants (each compared with "ideal" = everything available, as in training):
   ace_fill[_v<sd>]  task 30: the hidden last hour rebuilt from the rtsw 1-minute feed, which (F0, 19 Oct)
                  carries only speed and |B|: V and Bt kept (V + Gaussian error of sd km/s for a partial
                  hour), N, T and Bz of that hour missing
+  ace_fill5[_c2] / ace_fillvb_c2 / ace_fillv_c2   X7d (2 Nov): the hidden last hour rebuilt from the feed as it
+                 is now (all five channels, or V + Bt, or V only), exact or with the per-channel Gaussian error
+                 measured in C2 (--fill-noise, sd per channel of the rebuilt last hour vs the official value)
   lag2           models retrained with availability_lag_h = 2 (v4h_lag2 + x3h_kmunet_lag2 [+ its regime]),
                  weights and lambda re-chosen on validation: the alternative to ace_hide1
   img_stale<s>   AIA images s hours older than now allowed (availability_min + s h; the 14 h max age
@@ -85,6 +88,8 @@ def main():
     ap.add_argument("--w", default="0.80,0.55,0.50", help="weight of the ensemble per band (validation 2017-2020)")
     ap.add_argument("--lam", default="0.75,1.00,1.00", help="regime lambda per band (validation)")
     ap.add_argument("--variants", default=",".join(ALL))
+    ap.add_argument("--fill-noise", default="V=9.5,N=2.4,T=35000,Bt=0.7,Bz=2.0",
+                    help="X7d: sd of the rebuilt last hour per channel (C2, ACE, margin 15 min)")
     ap.add_argument("--split", default="test", choices=["val", "test"])
     ap.add_argument("--limit", type=int, default=0, help="only the first N issue times (quick check)")
     ap.add_argument("--n-boot", type=int, default=5000)
@@ -127,11 +132,12 @@ def main():
     frame = load_frame(cA["data"])
     cache = {}
 
-    def insitu(hide, keep=(), sd=0.0):
-        key = (hide, tuple(keep), sd)
+    def insitu(hide, keep=(), sd=0.0, noise=None):
+        noise = noise if noise is not None else ({"V": sd} if sd else None)
+        key = (hide, tuple(keep), tuple(sorted((noise or {}).items())))
         if key not in cache:
             t = time.time()
-            cache[key] = features_at(frame, t0, cA, hide_h=hide, keep=keep, noise={"V": sd} if sd else None)
+            cache[key] = features_at(frame, t0, cA, hide_h=hide, keep=keep, noise=noise)
             assert cache[key]["names"] == namesA
             print(f"  in-situ features, hide {hide} h, keep {list(keep)}, V error sd {sd}: {time.time() - t:.0f} s",
                   flush=True)
@@ -182,6 +188,13 @@ def main():
             if v.startswith("ace_hide"):
                 f = insitu(int(v[len("ace_hide"):]))
                 P[v] = candidate(members(f, with_insitu(f)))
+            elif v in ("ace_fill5", "ace_fill5_c2", "ace_fillvb_c2", "ace_fillv_c2"):
+                keep = ("V", "N", "T", "Bt", "Bz") if "fill5" in v else (("V", "Bt") if "fillvb" in v else ("V",))
+                nz = {k: float(x) for k, x in (p.split("=") for p in a.fill_noise.split(","))}
+                noise = {k: s for k, s in nz.items() if k in keep} if v.endswith("_c2") else None
+                f = insitu(1, keep=keep, noise=noise or {})
+                P[v] = candidate(members(f, with_insitu(f)))
+                notes[v] = f"kept {list(keep)}, error sd {noise or 0}"
             elif v.startswith("ace_fill"):
                 sd = float(v.split("_v")[1]) if "_v" in v else 0.0
                 f = insitu(1, keep=("V", "Bt"), sd=sd)
@@ -263,7 +276,8 @@ def main():
 
     # paired comparisons on the same (t0, lead) pairs
     pairs = [(v, "ideal") for v in P if v != "ideal"]
-    extra = [("lag2", "ace_hide1"), ("ace_fill", "ace_hide1"), ("ace_fill_v5", "ace_hide1"),
+    extra = [("ace_fill5", "ace_hide1"), ("ace_fill5_c2", "ace_hide1"), ("ace_fillvb_c2", "ace_hide1"),
+             ("ace_fillv_c2", "ace_hide1"), ("ace_fill5_c2", "ace_fillvb_c2"), ("lag2", "ace_hide1"), ("ace_fill", "ace_hide1"), ("ace_fill_v5", "ace_hide1"),
              ("ace_fill_v10", "ace_hide1"), ("ace_fill", "lag2"), ("ace_fill_v10", "lag2"), ("noimg_impute", "noimg_v4h"), ("noimg_reginsitu", "noimg_v4h"),
              ("nohmi_nomag", "nohmi_impute"), ("img_stale24", "noimg_v4h")]
     pairs += [p for p in extra if p[0] in P and p[1] in P]

@@ -188,8 +188,12 @@ def main():
             if v.startswith("ace_hide"):
                 f = insitu(int(v[len("ace_hide"):]))
                 P[v] = candidate(members(f, with_insitu(f)))
-            elif v in ("ace_fill5", "ace_fill5_c2", "ace_fillvb_c2", "ace_fillv_c2"):
-                keep = ("V", "N", "T", "Bt", "Bz") if "fill5" in v else (("V", "Bt") if "fillvb" in v else ("V",))
+            elif v in ("ace_fill5", "ace_fill5_c2", "ace_fillvb_c2", "ace_fillv_c2") or v.startswith("ace_fillk_"):
+                if v.startswith("ace_fillk_"):          # X7d-2 (4 Nov): any channel set, e.g. ace_fillk_V-N-Bt-Bz_c2
+                    keep = tuple(v[len("ace_fillk_"):].removesuffix("_c2").split("-"))
+                    assert set(keep) <= {"V", "N", "T", "Bt", "Bz"}, keep
+                else:
+                    keep = ("V", "N", "T", "Bt", "Bz") if "fill5" in v else (("V", "Bt") if "fillvb" in v else ("V",))
                 nz = {k: float(x) for k, x in (p.split("=") for p in a.fill_noise.split(","))}
                 noise = {k: s for k, s in nz.items() if k in keep} if v.endswith("_c2") else None
                 f = insitu(1, keep=keep, noise=noise or {})
@@ -281,6 +285,7 @@ def main():
              ("ace_fill_v10", "ace_hide1"), ("ace_fill", "lag2"), ("ace_fill_v10", "lag2"), ("noimg_impute", "noimg_v4h"), ("noimg_reginsitu", "noimg_v4h"),
              ("nohmi_nomag", "nohmi_impute"), ("img_stale24", "noimg_v4h")]
     pairs += [p for p in extra if p[0] in P and p[1] in P]
+    pairs += [(v, "ace_hide1") for v in P if v.startswith("ace_fillk_") and "ace_hide1" in P]
     rows, blocks = [], []
     for leads in ("1-72", "1-24"):
         lo, hi = map(int, leads.split("-"))

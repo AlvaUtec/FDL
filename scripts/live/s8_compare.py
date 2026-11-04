@@ -54,7 +54,8 @@ def targets(run, t0):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--split", default="test", choices=["val", "test"])
+    ap.add_argument("--split", default="test", choices=["val", "test", "holdout"],
+                    help="holdout = the period 2025-07 onwards, only as a check (no decision is taken on it)")
     ap.add_argument("--n-boot", type=int, default=5000)
     ap.add_argument("--out", default=str(RESULTS / "s8"))
     a = ap.parse_args()

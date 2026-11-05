@@ -10,6 +10,7 @@ aia.features.process_target on them. Publication rule: an image whose FITS DATE 
 than t0 is not used; without DATE, T_OBS + 18 min <= t0 (AIA) or + 2 h (HMI NRT, ~1.7 h latency) is required.
 """
 import re
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -45,17 +46,54 @@ def slots_before(cutoff, n=3):
     return out
 
 
+def _host_answered(e):
+    """True if the server replied with HTTP 4xx (e.g. an hour directory that does not exist yet): host is up."""
+    c = e.__cause__ or e
+    code = getattr(c, "code", None)
+    return isinstance(code, int) and 400 <= code < 500
+
+
 class Fetcher:
-    def __init__(self, work_dir, get, t0):
+    """Listings and downloads from jsoc1 for one t0. Circuit breaker (container, 5 Nov): after `max_failures`
+    consecutive network failures (no reply / 5xx; HTTP 4xx does not count), or once `budget_s` seconds have
+    passed, the host is treated as down and nothing else is requested -> the forecast falls back to the
+    in-situ ensemble instead of spending the 15-min budget on timeouts."""
+
+    def __init__(self, work_dir, get, t0, budget_s=None, max_failures=None):
         self.work, self.get, self.t0 = Path(work_dir), get, pd.Timestamp(t0).tz_convert("UTC")
         self.work.mkdir(parents=True, exist_ok=True)
         self._dirs = {}
         self.log = []
+        self.budget_s, self.max_failures = budget_s, max_failures
+        self._t_start, self._fails, self.n_requests, self.down = time.monotonic(), 0, 0, None
+
+    def _fetch(self, url):
+        if self.down is None and self.budget_s is not None and time.monotonic() - self._t_start > self.budget_s:
+            self.down = f"time budget of {self.budget_s} s spent"
+            self.log.append({"breaker": self.down})
+        if self.down:
+            raise RuntimeError(f"not requested: host treated as down ({self.down})")
+        self.n_requests += 1
+        try:
+            data = self.get(url)
+        except Exception as e:  # noqa: BLE001
+            if not _host_answered(e):
+                self._fails += 1
+                if self.max_failures and self._fails >= self.max_failures:
+                    self.down = f"{self._fails} consecutive network failures"
+                    self.log.append({"breaker": self.down})
+            raise
+        self._fails = 0
+        return data
+
+    def state(self):
+        return {"down": self.down, "requests": self.n_requests,
+                "seconds": round(time.monotonic() - self._t_start, 1)}
 
     def listing(self, url):
         if url not in self._dirs:
             try:
-                txt = self.get(url).decode("utf-8", "replace")
+                txt = self._fetch(url).decode("utf-8", "replace")
             except Exception as e:  # noqa: BLE001
                 self.log.append({"url": url, "error": f"{type(e).__name__}: {e}"[:160]})
                 txt = ""
@@ -74,7 +112,7 @@ class Fetcher:
         dest = self.work / name
         if not dest.exists():
             try:
-                data = self.get(url + name)
+                data = self._fetch(url + name)
             except Exception as e:  # noqa: BLE001
                 self.log.append({"file": name, "error": f"{type(e).__name__}: {e}"[:160]})
                 return None

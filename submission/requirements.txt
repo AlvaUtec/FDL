@@ -1,0 +1,19 @@
+# Same versions as the training env (conda env "swp" on MIT Engaging, Python 3.11.16).
+# torch (2.14.0, CPU build) is installed separately in the Dockerfile.
+numpy==2.4.6
+pandas==3.0.6
+scipy==1.17.1
+scikit-learn==1.9.1
+joblib==1.6.0
+threadpoolctl==3.7.0
+# xgboost-cpu = the same xgboost library without the NCCL/CUDA dependency (~200 MB).
+xgboost-cpu==3.2.0
+astropy==8.0.2
+astropy-iers-data==0.2026.10.19.0.52.1
+pyerfa==2.0.1.5
+pyarrow==25.0.1
+pyyaml==6.0.3
+h5py==3.16.0
+matplotlib==3.11.2
+packaging==26.3
+requests==2.34.2

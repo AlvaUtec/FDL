@@ -83,6 +83,7 @@ RULES = {
     "gap_systems": [[12, "lag13"], [6, "lag7"]],   # ACE speed missing >= g hours before t0 - 1 h -> system
     "image_shift_h": [0, 6, 12, 24],               # X7: an image up to 24 h older beats dropping the images
     "rtsw": {"fill_hours": 24, "margin_min": 15, "min_minutes": 30, "sources": ["ACE", "SOLAR1", "IMAP"]},
+    "max_gap_h": 72,                # 5 Nov: ACE speed missing >= this -> no models (persistence / constant)
     "clip_kms": [200.0, 1500.0],
     "constant_kms": 420.0,
 }

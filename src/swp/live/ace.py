@@ -41,7 +41,7 @@ def _get(url, timeout=20, tries=3):
         except Exception as e:  # noqa: BLE001
             err = e
             time.sleep(1 + k)
-    raise RuntimeError(f"{url}: {err}")
+    raise RuntimeError(f"{url}: {err}") from err
 
 
 def to_frame(sw, mg, index):

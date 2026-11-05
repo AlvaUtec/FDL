@@ -170,3 +170,11 @@ def test_merge_rules():
     m = merge_rules(r, {"rtsw": {"margin_min": 15}, "ace_status_max": 8})
     assert m["rtsw"] == {"margin_min": 15, "fill_hours": 24} and m["ace_status_max"] == 8
     assert r["rtsw"]["margin_min"] == 10                                    # bundle rules untouched
+
+
+def test_models_skipped_without_ace():
+    """5 Nov: no ACE speed for >= max_gap_h hours -> the models are not used (persistence / constant)."""
+    from swp.live.forecast import models_usable
+    assert models_usable(0, {}) and models_usable(24, {}) and models_usable(71, {})
+    assert not models_usable(72, {}) and not models_usable(10**6, {})
+    assert models_usable(100, {"max_gap_h": 200}) and not models_usable(30, {"max_gap_h": 24})

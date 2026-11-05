@@ -27,3 +27,6 @@ docs/benchlab/*.pdf
 # local documents (not shared in the repo)
 docs/*.md
 docs/*.pptx
+
+# submission build (staging + ZIP)
+submission/_build/

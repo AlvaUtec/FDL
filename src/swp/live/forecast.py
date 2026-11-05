@@ -39,6 +39,9 @@ from .features import features_at
 from .models import run_models
 
 H = 72
+# Image downloads (jsoc1): per-URL timeout / tries, consecutive network failures before giving up, and a time
+# budget for all the image requests of one run (bundle rules["image_net"] or --rules override these).
+IMAGE_NET = {"timeout_s": 15, "tries": 2, "max_failures": 4, "budget_s": 240}
 
 
 def parse_t0(s):
@@ -93,6 +96,15 @@ def choose_system(bundle, gap_h):
         if gap_h >= g and name in bundle.systems:
             return name
     return bundle.cand.get("default_system", "cand")
+
+
+def models_usable(gap_h, rules):
+    """5 Nov (found by the container's --network none test): with no ACE speed for max_gap_h hours or more (by
+    default 72, e.g. every download failed and the frame is all NaN) the models would still return numbers from
+    NaN features. Below that the gap systems apply (lag13 up to 24 h measured in X7b; 24-72 h is a choice, not a
+    measurement); from it on the forecast falls to persistence (which itself needs a value <= 72 h old) or the
+    constant."""
+    return gap_h < rules.get("max_gap_h", 72)
 
 
 def ensemble(bundle, run, frame, t0, diag):
@@ -228,11 +240,12 @@ def forecast(t0, bundle, work_dir, source="live", archive=None, ace_rule="live",
     gap = ACE.gap_hours(frame, t0) if frame is not None else 10**6
     name = choose_system(bundle, gap)
     sysd = bundle.systems[name]
-    diag.update(gap_h=gap, system=name, ace_missing_72h=bool(gap >= 72))
+    use = models_usable(gap, rules)
+    diag.update(gap_h=gap, system=name if use else None, ace_missing_72h=bool(gap >= 72), models_skipped_gap=not use)
 
     # 4. ensemble
     ens = None
-    if frame is not None:
+    if frame is not None and use:
         try:
             ens, _ = ensemble(bundle, sysd["ensemble"], frame, t0, diag)
         except Exception as e:  # noqa: BLE001
@@ -241,14 +254,21 @@ def forecast(t0, bundle, work_dir, source="live", archive=None, ace_rule="live",
     # 5. images, blend, regime
     y, level = None, None
     if ens is not None:
-        cache = {}
+        cache, fetch = {}, {}
+        net = {**IMAGE_NET, **(rules.get("image_net") or {})}
 
         def table_fn(shift, acfg):
             if source == "archive":
                 return archive["table"]
-            from .images import target_rows
-            rows, log = target_rows(t0, acfg, work / "images", get, shift_h=0, cache=cache)
+            from .images import Fetcher, target_rows
+            if "f" not in fetch:                         # one fetcher (listings, breaker) for all the shifts
+                ig = get if get is not default_get else \
+                    (lambda u: default_get(u, timeout=net["timeout_s"], tries=net["tries"]))
+                fetch["f"] = Fetcher(work / "images", ig, t0, budget_s=net["budget_s"],
+                                     max_failures=net["max_failures"])
+            rows, log = target_rows(t0, acfg, work / "images", get, shift_h=0, cache=cache, fetcher=fetch["f"])
             diag["image_log"] = log[-120:]
+            diag["image_net"] = {**net, **fetch["f"].state()}
             return pd.DataFrame(rows) if rows else None
         try:
             ip = image_part(bundle, sysd, frame, t0, diag, table_fn)

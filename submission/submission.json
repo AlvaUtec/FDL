@@ -1,0 +1,17 @@
+{
+  "team_name": "Prisma",
+  "contact_email": "alvamau@mit.edu",
+  "cpu_units": 8192,
+  "memory_mib": 32768,
+  "declared_domains": [
+    "sohoftp.nascom.nasa.gov",
+    "services.swpc.noaa.gov",
+    "jsoc1.stanford.edu",
+    "jsoc.stanford.edu",
+    "api.helioviewer.org",
+    "sdo.gsfc.nasa.gov",
+    "www.ncei.noaa.gov",
+    "archive.data.noaa.gov",
+    "gong2.nso.edu"
+  ]
+}

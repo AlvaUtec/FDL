@@ -51,7 +51,13 @@ SETS = {"s0": {}, "s8": {"rules": {"ace_status_max": 8},     # run names of the 
                           "runs": {"v4h_insitu": "v4h_s8", "x3h_kmunet": "x3h_kmunet_s8",
                                    "v4h_lag7": "v4h_lag7_s8", "x3h_kmunet_lag7": "x3h_kmunet_lag7_s8",
                                    "v4h_lag13": "v4h_lag13_s8", "x3h_kmunet_lag13": "x3h_kmunet_lag13_s8"},
-                          "weights_key": "{}_s8"}}
+                          "weights_key": "{}_s8"},
+        # option B (6 Nov): the s8 candidate with the OMNI in-situ ensemble; weights from omni_s8_check.py
+        "s8omni": {"rules": {"ace_status_max": 8},
+                   "runs": {"v4h_insitu": "v4oh_s8", "x3h_kmunet": "x3h_kmunet_s8",
+                            "v4h_lag7": "v4h_lag7_s8", "x3h_kmunet_lag7": "x3h_kmunet_lag7_s8",
+                            "v4h_lag13": "v4h_lag13_s8", "x3h_kmunet_lag13": "x3h_kmunet_lag13_s8"},
+                   "weights_key": "{}_s8"}}
 
 
 def build_systems(set_name, with_lag13, W):

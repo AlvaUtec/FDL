@@ -107,9 +107,20 @@ def models_usable(gap_h, rules):
     return gap_h < rules.get("max_gap_h", 72)
 
 
+def frame_for_run(frame, cfg):
+    """6 Nov: runs trained on OMNI + ACE (data.source omni+ace_rtsw) have the feature omni_era (1 before 2000,
+    always 0 live): add the column the live ACE frame does not carry; drop it for the ACE-only runs."""
+    omni = str(cfg.get("data", {}).get("source", "")).startswith("omni")
+    if omni and "src_omni" not in frame.columns:
+        return frame.assign(src_omni=np.float32(0.0))
+    if not omni and "src_omni" in frame.columns:
+        return frame.drop(columns="src_omni")
+    return frame
+
+
 def ensemble(bundle, run, frame, t0, diag):
     cfg = bundle.cfg(run)
-    f = features_at(frame, [t0], cfg)
+    f = features_at(frame_for_run(frame, cfg), [t0], cfg)
     if f["names"] != bundle.names(run):
         raise ValueError(f"{run}: in-situ feature names differ from the bundle")
     mods = bundle.models(run, ("ridge", "xgb", "nn"))

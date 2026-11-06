@@ -1,0 +1,82 @@
+# Option B (6 Nov): the OMNI in-situ ensemble (v4oh: 1973-2016, OMNI2 before 2000 + ACE RTSW after) with the
+# ACE status 1-8 rows kept, as the s8 candidate. Replaces v4h_s8 as the ensemble of the candidate (same
+# x3h_kmunet_s8 image Ridge and regime) if scripts/live/omni_s8_check.py says so. Live, the omni_era feature
+# is always 0 (swp.live.forecast adds the column).
+run_name: v4oh_s8
+data:
+  source: omni+ace_rtsw            # Exp X10: OMNI2 hourly before omni_until, ACE RTSW after (src/swp/data/frame.py)
+  omni_file: omni/omni2_hourly.parquet   # scripts/download_omni.py
+  omni_until: "2000-01-01"
+  omni_calibration_period: ["2000-01-01", "2016-12-31"]   # overlap used to rescale OMNI N, T to ACE RTSW
+  l2_hourly_file: ace_l2_caltech_asc/processed/ACE_AllYears_HourlyCadence.h5
+  rtsw_dir: ace_rtsw_noaa
+  status_max: 8                    # keep ACE status 1-8 rows (as the adopted s8 candidate)
+
+dataset:
+  horizon_h: 72
+  availability_lag_h: 1            # row labelled t (start of hour) is usable from t+1h
+  issue_every_h: 1                 # one sample per hour (training AND stored predictions)
+  seq_hours: 168                   # CNN input window (7 days)
+  compression: true                # Exp X3h: SIR compression features (dataset.compression_features)
+
+splits:
+  train:   ["1973-01-01", "2016-12-31"]   # X10: OMNI 1973-1999 (IMP-8 era on; cycles 21-23) + ACE 2000-2016
+  val:     ["2017-04-01", "2020-12-31"]   # cycle 24 decline + minimum (early stopping, alpha)
+  test:    ["2021-04-01", "2025-03-31"]   # cycle 25 rise + maximum: model selection (90-d blocks)
+  holdout: ["2025-07-01", null]           # untouched until F5 (evaluate.report_holdout: false)
+
+timse_weight:                      # loss weights = official TIMSE on 90-day blocks
+  thresholds: unique
+  block_days: 90
+  issue_hours_utc: [0, 6, 12, 18]
+
+loss_weighting: timse              # weight = w_TIMSE(y) from timse_weight below
+
+models_file: configs/tuned/v1_mse_best.yaml
+
+models:
+  ridge:
+    alphas: [0.1, 1, 10, 100, 1000, 10000, 100000]
+  xgb:
+    n_tasks: 8                     # Slurm array size; the 72 leads are split across tasks
+    n_estimators: 4000
+    learning_rate: 0.03
+    max_depth: 7
+    min_child_weight: 20
+    subsample: 0.8
+    colsample_bytree: 0.6
+    early_stopping_rounds: 150
+  nn:
+    seeds: [0, 1, 2, 3, 4]         # one Slurm array task per seed -> ensemble
+    epochs: 60
+    batch_size: 4096
+    lr: 0.002
+    weight_decay: 0.0001
+    patience: 8
+    hidden: 256
+    channels: 64
+    dropout: 0.1
+
+
+predict:
+  n_shards: 16                     # Slurm array size per model for the prediction jobs
+  nn_per_seed: true                # also write nn_seed<k> predictions (seed noise)
+
+evaluate:
+  issue_hours_utc: [0, 6, 12, 18]  # headline metrics at the Benchlab cadence
+  block_days: 90                   # TIMSE_90d and the paired comparison
+  paired_refs: [blend, ridge]      # every model is compared with these
+  report_holdout: false
+  speed_bins: [0, 350, 400, 450, 500, 550, 600, 700, 2000]
+  event_threshold_kms: 550         # fast-wind event detection (POD/FAR/HSS)
+  # approximate solar-cycle phases (SILSO), by calendar year
+  phases:
+    "C23 max":      [2000, 2002]
+    "C23 decline":  [2003, 2006]
+    "C23/24 min":   [2007, 2009]
+    "C24 rise":     [2010, 2011]
+    "C24 max":      [2012, 2014]
+    "C24 decline":  [2015, 2017]
+    "C24/25 min":   [2018, 2020]
+    "C25 rise":     [2021, 2022]
+    "C25 max":      [2023, 2026]

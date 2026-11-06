@@ -30,3 +30,11 @@ def test_s8_needs_weights_and_s0_is_unchanged():
     s0 = EB.build_systems("s0", False, {})
     assert set(s0) == {"cand", "lag7"} and s0["cand"]["ensemble"] == "v4h_insitu"
     assert s0["cand"]["w_ensemble"] == [0.80, 0.55, 0.50]
+
+
+def test_s8omni_uses_the_omni_ensemble():
+    W = dict(W8, cand_s8={**W8["cand_s8"], "ensemble": "v4oh_s8"})
+    s = EB.build_systems("s8omni", True, W)
+    assert s["cand"]["ensemble"] == "v4oh_s8" and s["cand"]["image_ridge"] == "x3h_kmunet_s8"
+    assert s["lag7"]["ensemble"] == "v4h_lag7_s8"
+    assert (ROOT / "configs" / "trained_v4oh_s8.yaml").exists()

@@ -178,3 +178,14 @@ def test_models_skipped_without_ace():
     assert models_usable(0, {}) and models_usable(24, {}) and models_usable(71, {})
     assert not models_usable(72, {}) and not models_usable(10**6, {})
     assert models_usable(100, {"max_gap_h": 200}) and not models_usable(30, {"max_gap_h": 24})
+
+
+def test_frame_for_run_omni_column():
+    """6 Nov: OMNI runs get omni_era = 0 live; ACE-only runs never see the column."""
+    from swp.live.forecast import frame_for_run
+    idx = ACE.hourly_index(T0, 10)
+    fr = pd.DataFrame({"V": 400.0, "N": 5.0, "T": 1e5, "Bt": 5.0, "Bz": 0.0}, index=idx).astype("float32")
+    o = frame_for_run(fr, {"data": {"source": "omni+ace_rtsw"}})
+    assert "src_omni" in o and (o["src_omni"] == 0).all()
+    assert "src_omni" not in frame_for_run(o, {"data": {"source": "ace_rtsw"}})
+    assert frame_for_run(fr, {"data": {"source": "ace_rtsw"}}) is fr

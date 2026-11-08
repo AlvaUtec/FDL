@@ -26,6 +26,10 @@ Variants (each compared with "ideal" = everything available, as in training):
                  train_regime.py was run on --regime-insitu; lambda chosen on validation)
   nohmi_impute   no HMI: candidate with the magnetic features missing
   nohmi_nomag    no HMI: x3h_kmunet_nomag Ridge in the blend (regime fed with missing HMI)
+  img_keep_<lags>[_nohmi]  8 Nov (live jsoc1 at ~10 s per request: the 240 s image budget ran out after the
+                 first lags): only the image features of those lags (e.g. img_keep_0-1-2-3: lags 0-3 downloaded,
+                 4, 5, 6, 27 missing), the rest imputed as live; _nohmi also blanks the magnetic features
+                 (HMI not downloaded, which saves requests). Compared with ideal and with noimg_v4h
 Output: $SWP_RESULTS/x7/x7_summary.csv (+ x7_blocks.csv, parity.json); rows appended to comparisons.csv.
 
     OMP_NUM_THREADS=8 python scripts/live/x7_stress.py            # all variants (~15-25 min on 8 CPU)
@@ -213,6 +217,21 @@ def main():
                 XB[:, nI:] = Xa
                 P[v] = candidate(members(f0, XB))
                 notes[v] = f"image rows with no image at all: {float(np.isnan(Xa).all(1).mean()):.1%}"
+            elif v.startswith("img_keep_"):           # 8 Nov: only some lags downloaded (image budget)
+                import re
+                spec = v[len("img_keep_"):]
+                nohmi = spec.endswith("_nohmi")
+                spec = spec.removesuffix("_nohmi")
+                keep = {int(x) for x in spec.split("-")} if spec != "none" else set()
+                lag_of = {j: int(m.group(1)) for j in img_cols if (m := re.search(r"_lag(\d+)d$", namesB[j]))}
+                drop = [j for j, d in lag_of.items() if d not in keep]
+                if nohmi:
+                    drop = sorted(set(drop) | {j for j in img_cols if "_br_mean" in namesB[j] or "_imbalance" in namesB[j]})
+                XB = with_insitu(f0)
+                XB[:, drop] = np.nan
+                P[v] = candidate(members(f0, XB))
+                notes[v] = (f"kept lags {sorted(keep)}{' without HMI' if nohmi else ''}: {len(img_cols) - len(drop)} of "
+                            f"{len(img_cols)} image features ({len(img_cols) - len(lag_of)} without a lag in the name)")
             elif v == "noimg_v4h":
                 P[v] = r0["ens"].astype(np.float64)
             elif v == "noimg_impute":
@@ -286,6 +305,7 @@ def main():
              ("nohmi_nomag", "nohmi_impute"), ("img_stale24", "noimg_v4h")]
     pairs += [p for p in extra if p[0] in P and p[1] in P]
     pairs += [(v, "ace_hide1") for v in P if v.startswith("ace_fillk_") and "ace_hide1" in P]
+    pairs += [(v, "noimg_v4h") for v in P if v.startswith("img_keep_") and "noimg_v4h" in P]
     rows, blocks = [], []
     for leads in ("1-72", "1-24"):
         lo, hi = map(int, leads.split("-"))

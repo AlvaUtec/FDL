@@ -20,6 +20,9 @@ ACE status 1-8 rows kept (runs *_s8, data.status_max 8), weights / lambda from x
 live rule ace_status_max 8 (the container must read ACE exactly as the models were trained):
     python scripts/live/export_bundle.py --set s8 --with-lag13 --weights $SWP_RESULTS/x7_s8/x7b_weights.json \
         --out $SWP_RESULTS/bundle/candidate_v3
+A + B average (8 Nov): "cand" = mean of the s8 and the OMNI candidates; without lag13 to fit the ZIP:
+    python scripts/live/export_bundle.py --set s8avg --weights $SWP_RESULTS/x7_s8/x7b_weights.json \
+        --weights2 $SWP_RESULTS/omni_s8/weights.json --out $SWP_RESULTS/bundle/candidate_v5avg
 """
 import argparse
 import hashlib
@@ -47,22 +50,41 @@ SYSTEMS = {   # name -> runs and the weights / lambda chosen on validation (blen
     "lag13": {"ensemble": "v4h_lag13", "image_ridge": "x3h_kmunet_lag13", "regime": "x3h_kmunet_lag13",
               "w_ensemble": [0.60, 0.50, 0.50], "lambda": [1.00, 1.00, 1.00]},
 }
-SETS = {"s0": {}, "s8": {"rules": {"ace_status_max": 8},     # run names of the status <= 8 versions (27 Oct)
-                          "runs": {"v4h_insitu": "v4h_s8", "x3h_kmunet": "x3h_kmunet_s8",
-                                   "v4h_lag7": "v4h_lag7_s8", "x3h_kmunet_lag7": "x3h_kmunet_lag7_s8",
-                                   "v4h_lag13": "v4h_lag13_s8", "x3h_kmunet_lag13": "x3h_kmunet_lag13_s8"},
-                          "weights_key": "{}_s8"},
+S8_RUNS = {"v4h_insitu": "v4h_s8", "x3h_kmunet": "x3h_kmunet_s8",       # status <= 8 versions (27 Oct)
+           "v4h_lag7": "v4h_lag7_s8", "x3h_kmunet_lag7": "x3h_kmunet_lag7_s8",
+           "v4h_lag13": "v4h_lag13_s8", "x3h_kmunet_lag13": "x3h_kmunet_lag13_s8"}
+OMNI_RUNS = {**S8_RUNS, "v4h_insitu": "v4oh_s8"}
+R25 = {"x3h_kmunet": "x3h_kmunet_s8_r25"}      # image Ridge + regime trained to 2023-06 (refit r25, 4-5 Nov)
+S8R = {"ace_status_max": 8}
+SETS = {"s0": {}, "s8": {"rules": S8R, "runs": S8_RUNS, "weights_key": "{}_s8"},
         # option B (6 Nov): the s8 candidate with the OMNI in-situ ensemble; weights from omni_s8_check.py
-        "s8omni": {"rules": {"ace_status_max": 8},
-                   "runs": {"v4h_insitu": "v4oh_s8", "x3h_kmunet": "x3h_kmunet_s8",
-                            "v4h_lag7": "v4h_lag7_s8", "x3h_kmunet_lag7": "x3h_kmunet_lag7_s8",
-                            "v4h_lag13": "v4h_lag13_s8", "x3h_kmunet_lag13": "x3h_kmunet_lag13_s8"},
-                   "weights_key": "{}_s8"}}
+        "s8omni": {"rules": S8R, "runs": OMNI_RUNS, "weights_key": "{}_s8"},
+        # 8 Nov: system "cand" = mean of the s8 candidate (weights W) and the OMNI candidate (weights W2,
+        # omni_s8/weights.json); gap systems as in s8. *_r25: both members with the r25 image Ridge + regime
+        # (same weights / lambda), only if avg_check.py says so
+        "s8avg": {"rules": S8R, "runs": S8_RUNS, "weights_key": "{}_s8", "average": "s8omni"},
+        "s8omni_r25": {"rules": S8R, "runs": {**OMNI_RUNS, **R25}, "weights_key": "{}_s8"},
+        "s8avg_r25": {"rules": S8R, "runs": {**S8_RUNS, **R25}, "weights_key": "{}_s8", "average": "s8omni_r25"}}
 
 
-def build_systems(set_name, with_lag13, W):
+def build_systems(set_name, with_lag13, W, W2=None):
     """Systems of the bundle for a set: runs renamed to that set, weights / lambda from W (x7b_weights.json,
-    keys <system> or <system>_s8) or, for the s0 set without W, the values chosen on 26 Oct."""
+    keys <system> or <system>_s8) or, for the s0 set without W, the values chosen on 26 Oct. A set with
+    "average" makes "cand" the mean of its own candidate and the candidate of that other set (weights W2):
+    cand keeps the first member's fields at the top level and lists both under "members"."""
+    st = SETS[set_name]
+    if st.get("average"):
+        if not W2:
+            raise SystemExit(f"--set {set_name}: needs --weights2 (the second member's weights)")
+        systems = _build(set_name, with_lag13, W)
+        other = _build(st["average"], False, W2)["cand"]
+        first = dict(systems["cand"])
+        systems["cand"] = {**first, "members": [first, other]}
+        return systems
+    return _build(set_name, with_lag13, W)
+
+
+def _build(set_name, with_lag13, W):
     st = SETS[set_name]
     runs = st.get("runs", {})
     systems = {}
@@ -148,6 +170,8 @@ def main():
                     help="s0: runs trained on status-0 ACE rows (bundle v1/v2); s8: status <= 8 runs (bundle v3)")
     ap.add_argument("--weights", default=None,
                     help="x7b_weights.json (x7b_gaps.py): w / lambda per system, keys <system> or <system>_s8")
+    ap.add_argument("--weights2", default=None,
+                    help="sets with an average (s8avg*): weights of the second member (omni_s8/weights.json)")
     a = ap.parse_args()
     out = Path(a.out)
     if out.exists():
@@ -155,15 +179,17 @@ def main():
     out.mkdir(parents=True)
     st = SETS[a.set]
     W = json.load(open(a.weights)) if a.weights else {}
-    systems = build_systems(a.set, a.with_lag13, W)
+    W2 = json.load(open(a.weights2)) if a.weights2 else None
+    systems = build_systems(a.set, a.with_lag13, W, W2)
     for k, s in systems.items():
         print(f"system {k}: {s}")
     status_max = st.get("rules", {}).get("ace_status_max", 0)
     need = {}                                          # run -> model families
     for s in systems.values():
-        need.setdefault(s["ensemble"], set()).update({"ridge", "xgb", "nn"})
-        need.setdefault(s["image_ridge"], set()).add("ridge")
-        need.setdefault(s["regime"], set()).add("regime")
+        for m in s.get("members") or [s]:
+            need.setdefault(m["ensemble"], set()).update({"ridge", "xgb", "nn"})
+            need.setdefault(m["image_ridge"], set()).add("ridge")
+            need.setdefault(m["regime"], set()).add("regime")
     sizes, man = {}, []
     from swp.features import dataset as D
     for name, fams in need.items():

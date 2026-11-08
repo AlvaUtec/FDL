@@ -43,20 +43,25 @@ def main():
     a = ap.parse_args()
     b = Bundle(a.bundle)
     sysd = b.systems["cand"]
-    cA = load_cfg(Path(a.configs) / f"trained_{sysd['ensemble']}.yaml")
-    cB = load_cfg(Path(a.configs) / f"trained_{sysd['image_ridge']}.yaml")
+    members = sysd.get("members") or [sysd]            # 8 Nov: the A + B average is the mean of its members
+    cfg = lambda run: load_cfg(Path(a.configs) / f"trained_{run}.yaml")  # noqa: E731
+    cA, cB = cfg(sysd["ensemble"]), cfg(sysd["image_ridge"])
     ds, meta = D.load(run_dir(cA) / "dataset")
     t_all = pd.DatetimeIndex(pd.to_datetime(np.asarray(ds["t0"]), utc=True))
     rows = np.flatnonzero((np.asarray(ds["split"]) == D.SPLIT_CODES[a.split]) &
                           np.isin(t_all.hour, cA["evaluate"]["issue_hours_utc"]))
     t0s = t_all[rows[np.linspace(0, len(rows) - 1, a.n).round().astype(int)]]
     bands = [tuple(x) for x in b.rules["bands"]]
-    ens = load_preds(cA, "ensemble").reindex(t0s).to_numpy(np.float64)
-    rb = load_preds(cB, "ridge").reindex(t0s).to_numpy(np.float64)
-    p = load_preds(cB, "regime_p").reindex(t0s).to_numpy(np.float64)
-    e = load_preds(cB, "regime_expert").reindex(t0s).to_numpy(np.float64)
-    off = BL.regime(BL.blend(ens, rb, BL.per_lead(sysd["w_ensemble"], 72, bands)), p, e,
-                    BL.per_lead(sysd["lambda"], 72, bands))
+    offs = []
+    for m in members:
+        mA, mB = cfg(m["ensemble"]), cfg(m["image_ridge"])
+        ens = load_preds(mA, "ensemble").reindex(t0s).to_numpy(np.float64)
+        rb = load_preds(mB, "ridge").reindex(t0s).to_numpy(np.float64)
+        p = load_preds(mB, "regime_p").reindex(t0s).to_numpy(np.float64)
+        e = load_preds(mB, "regime_expert").reindex(t0s).to_numpy(np.float64)
+        offs.append(BL.regime(BL.blend(ens, rb, BL.per_lead(m["w_ensemble"], 72, bands)), p, e,
+                              BL.per_lead(m["lambda"], 72, bands)))
+    off = np.mean(offs, axis=0)
     print(f"replay of {len(t0s)} {a.split} issue times, ACE rule '{a.ace_rule}', bundle {a.bundle}", flush=True)
     t = time.time()
     archive = {"frame": load_frame(cA["data"]),
@@ -81,7 +86,7 @@ def main():
     print(f"\nmax |live - offline| over all t0 and leads: {df.max_abs_diff.max():.4g} km/s; "
           f"median per-t0 max {df.max_abs_diff.median():.4g}; levels {df.level.value_counts().to_dict()}; "
           f"mean {df.seconds.mean():.1f} s per forecast")
-    f = RESULTS / "x7" / f"replay_{a.split}_{a.ace_rule}.csv"
+    f = RESULTS / "x7" / f"replay_{a.split}_{a.ace_rule}_{Path(a.bundle).name}.csv"   # one file per bundle
     f.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(f, index=False)
     print("->", f)

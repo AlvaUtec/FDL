@@ -11,7 +11,8 @@ Steps (every one guarded; the forecast always has 72 finite values):
   3. System by the ACE gap that reaches t0 (X7b): speed missing >= 12 h -> lag13, >= 6 h -> lag7 (if they
      are in the bundle), else the candidate.
   4. In-situ features with the training code (swp.live.features.features_at); ensemble of Ridge + XGBoost +
-     NN (mean of the members that work).
+     NN (mean of the members that work). A system with "members" (8 Nov: A + B average) runs steps 4-5 for
+     each member (its own ensemble, image Ridge, regime, weights) and returns the mean of the members that work.
   5. AIA 193 / 211 (+ HMI) targets like the training archive (swp.live.images), coronal-hole features;
      if the newest image is missing, images up to 6 / 12 / 24 h older (X7: still better than none); no
      HMI -> magnetic features empty (X7: same score). Image Ridge, blend per lead band, regime correction.
@@ -254,13 +255,22 @@ def forecast(t0, bundle, work_dir, source="live", archive=None, ace_rule="live",
     use = models_usable(gap, rules)
     diag.update(gap_h=gap, system=name if use else None, ace_missing_72h=bool(gap >= 72), models_skipped_gap=not use)
 
-    # 4. ensemble
-    ens = None
+    # 4. ensemble, one per member: a system may be the mean of several complete systems (8 Nov, A + B average:
+    #    sysd["members"], each with its own ensemble / image Ridge / regime / weights / lambda); otherwise the
+    #    system itself is its only member
+    members = sysd.get("members") or [sysd]
+    ens_m = [None] * len(members)
     if frame is not None and use:
-        try:
-            ens, _ = ensemble(bundle, sysd["ensemble"], frame, t0, diag)
-        except Exception as e:  # noqa: BLE001
-            err("ensemble", e)
+        for i, m in enumerate(members):
+            try:
+                d = diag if len(members) == 1 else {}
+                ens_m[i], _ = ensemble(bundle, m["ensemble"], frame, t0, d)
+                if len(members) > 1:
+                    diag.setdefault("ensemble_members", {})[m["ensemble"]] = d["ensemble_members"]
+            except Exception as e:  # noqa: BLE001
+                err("ensemble" if len(members) == 1 else f"ensemble {m['ensemble']}", e)
+    ok_ens = [e for e in ens_m if e is not None]
+    ens = np.mean(ok_ens, axis=0) if ok_ens else None   # also the no-image fallback: mean of the member ensembles
 
     # 5. images, blend, regime
     y, level = None, None
@@ -282,12 +292,21 @@ def forecast(t0, bundle, work_dir, source="live", archive=None, ace_rule="live",
             diag["image_net"] = {**net, **fetch["f"].state()}
             return pd.DataFrame(rows) if rows else None
         try:
-            ip = image_part(bundle, sysd, frame, t0, diag, table_fn)
-            if ip is not None:
-                rb, p, e = ip
-                bl = BL.blend(ens[None, :], rb[None, :], BL.per_lead(sysd["w_ensemble"], H, bands))
-                y = BL.regime(bl, p[None, :], e[None, :], BL.per_lead(sysd["lambda"], H, bands))[0]
-                level = f"{name}: blend + regime"
+            ips, ys = {}, []
+            for m, em in zip(members, ens_m):
+                if em is None:                          # a member whose ensemble failed is left out of the mean
+                    continue
+                key = (m["image_ridge"], m["regime"])   # members sharing the image Ridge compute it once
+                if key not in ips:
+                    ips[key] = image_part(bundle, m, frame, t0, diag, table_fn)
+                if ips[key] is None:
+                    continue
+                rb, p, e = ips[key]
+                bl = BL.blend(em[None, :], rb[None, :], BL.per_lead(m["w_ensemble"], H, bands))
+                ys.append(BL.regime(bl, p[None, :], e[None, :], BL.per_lead(m["lambda"], H, bands))[0])
+            if ys:
+                y = np.mean(ys, axis=0)
+                level = f"{name}: blend + regime" + (f" (mean of {len(ys)})" if len(members) > 1 else "")
         except Exception as e:  # noqa: BLE001
             err("images", e)
         if y is None:

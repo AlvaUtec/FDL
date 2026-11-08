@@ -32,6 +32,24 @@ def test_s8_needs_weights_and_s0_is_unchanged():
     assert s0["cand"]["w_ensemble"] == [0.80, 0.55, 0.50]
 
 
+def test_s8avg_cand_is_the_mean_of_s8_and_omni():
+    WB = dict(W8, cand_s8={"w_ensemble": [0.9, 0.65, 0.55], "lambda": [0.5, 1.0, 1.0], "ensemble": "v4oh_s8"})
+    with pytest.raises(SystemExit):
+        EB.build_systems("s8avg", False, W8)                 # the second member's weights are required
+    s = EB.build_systems("s8avg", False, W8, WB)
+    assert set(s) == {"cand", "lag7"}                        # no lag13: the ZIP limit
+    m = s["cand"]["members"]
+    assert [x["ensemble"] for x in m] == ["v4h_s8", "v4oh_s8"] and m[1]["w_ensemble"] == [0.9, 0.65, 0.55]
+    assert all(x["image_ridge"] == "x3h_kmunet_s8" == x["regime"] for x in m)
+    assert s["cand"]["ensemble"] == "v4h_s8" and s["cand"]["w_ensemble"] == [0.85, 0.6, 0.55]   # top level = A
+    r = EB.build_systems("s8avg_r25", False, W8, WB)
+    assert all(x["image_ridge"] == "x3h_kmunet_s8_r25" for x in r["cand"]["members"])
+    assert r["lag7"]["image_ridge"] == "x3h_kmunet_lag7_s8"
+    for x in m + r["cand"]["members"]:
+        for f in ("ensemble", "image_ridge"):
+            assert (ROOT / "configs" / f"trained_{x[f]}.yaml").exists(), x[f]
+
+
 def test_s8omni_uses_the_omni_ensemble():
     W = dict(W8, cand_s8={**W8["cand_s8"], "ensemble": "v4oh_s8"})
     s = EB.build_systems("s8omni", True, W)

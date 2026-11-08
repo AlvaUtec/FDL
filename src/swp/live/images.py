@@ -10,7 +10,9 @@ aia.features.process_target on them. Publication rule: an image whose FITS DATE 
 than t0 is not used; without DATE, T_OBS + 18 min <= t0 (AIA) or + 2 h (HMI NRT, ~1.7 h latency) is required.
 """
 import re
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -59,38 +61,68 @@ class Fetcher:
     passed, the host is treated as down and nothing else is requested -> the forecast falls back to the
     in-situ ensemble instead of spending the 15-min budget on timeouts."""
 
-    def __init__(self, work_dir, get, t0, budget_s=None, max_failures=None):
+    def __init__(self, work_dir, get, t0, budget_s=None, max_failures=None, workers=1):
         self.work, self.get, self.t0 = Path(work_dir), get, pd.Timestamp(t0).tz_convert("UTC")
         self.work.mkdir(parents=True, exist_ok=True)
         self._dirs = {}
         self.log = []
-        self.budget_s, self.max_failures = budget_s, max_failures
+        self.budget_s, self.max_failures, self.workers = budget_s, max_failures, max(1, int(workers or 1))
         self._t_start, self._fails, self.n_requests, self.down = time.monotonic(), 0, 0, None
+        self._lock, self._key_locks = threading.Lock(), {}     # thread-safe for the parallel prefetch
+
+    def _key_lock(self, key):
+        """One lock per listing URL / file, so two threads never fetch the same thing twice."""
+        with self._lock:
+            return self._key_locks.setdefault(key, threading.Lock())
 
     def _fetch(self, url):
-        if self.down is None and self.budget_s is not None and time.monotonic() - self._t_start > self.budget_s:
-            self.down = f"time budget of {self.budget_s} s spent"
-            self.log.append({"breaker": self.down})
-        if self.down:
-            raise RuntimeError(f"not requested: host treated as down ({self.down})")
-        self.n_requests += 1
+        with self._lock:
+            if self.down is None and self.budget_s is not None and time.monotonic() - self._t_start > self.budget_s:
+                self.down = f"time budget of {self.budget_s} s spent"
+                self.log.append({"breaker": self.down})
+            if self.down:
+                raise RuntimeError(f"not requested: host treated as down ({self.down})")
+            self.n_requests += 1
         try:
             data = self.get(url)
         except Exception as e:  # noqa: BLE001
             if not _host_answered(e):
-                self._fails += 1
-                if self.max_failures and self._fails >= self.max_failures:
-                    self.down = f"{self._fails} consecutive network failures"
-                    self.log.append({"breaker": self.down})
+                with self._lock:
+                    self._fails += 1
+                    if self.down is None and self.max_failures and self._fails >= self.max_failures:
+                        self.down = f"{self._fails} consecutive network failures"
+                        self.log.append({"breaker": self.down})
             raise
-        self._fails = 0
+        with self._lock:
+            self._fails = 0
         return data
 
     def state(self):
-        return {"down": self.down, "requests": self.n_requests,
+        return {"down": self.down, "requests": self.n_requests, "workers": self.workers,
                 "seconds": round(time.monotonic() - self._t_start, 1)}
 
+    def prefetch(self, slots, with_hmi=True):
+        """Network only (container, 8 Nov): download the files of `slots` (newest slot of each lag, in lag
+        order) with `workers` threads, so the sequential selection in target_rows finds them on disk.
+        Which image is used is decided exactly as before; this only fills the listing and file caches."""
+        if self.workers <= 1 or not slots:
+            return
+
+        def one(s):
+            for wave in (193, 211):
+                if self.aia(s, wave) is None:
+                    return                      # target_rows needs both waves before it asks for HMI
+            if with_hmi:
+                self.hmi(s)
+
+        with ThreadPoolExecutor(max_workers=self.workers) as ex:
+            list(ex.map(one, slots))
+
     def listing(self, url):
+        with self._key_lock(url):
+            return self._listing(url)
+
+    def _listing(self, url):
         if url not in self._dirs:
             try:
                 txt = self._fetch(url).decode("utf-8", "replace")
@@ -109,6 +141,10 @@ class Fetcher:
         return self._dirs[url]
 
     def download(self, url, name, min_bytes=100_000):
+        with self._key_lock(name):
+            return self._download(url, name, min_bytes)
+
+    def _download(self, url, name, min_bytes=100_000):
         dest = self.work / name
         if not dest.exists():
             try:
@@ -194,7 +230,7 @@ def target_rows(t0, acfg, work_dir, get, shift_h=0, with_hmi=True, process=None,
             if paths[193] is None or paths[211] is None:
                 cache[s] = {**row, "error": "missing 193/211"}
             else:
-                hmi = f.hmi(s) if with_hmi and acfg.get("magnetic", True) else None
+                hmi = f.hmi(s) if want_hmi else None
                 try:
                     r = process({193: str(paths[193]), 211: str(paths[211]), 171: None,
                                  "hmi": str(hmi) if hmi is not None else None})
@@ -203,7 +239,11 @@ def target_rows(t0, acfg, work_dir, get, shift_h=0, with_hmi=True, process=None,
                     cache[s] = {**row, "error": f"{type(e).__name__}: {e}"[:200]}
         return cache[s]
 
-    for lag in acfg.get("lags_days", [0, 1, 2, 3, 4, 5, 6, 27]):
+    lags = acfg.get("lags_days", [0, 1, 2, 3, 4, 5, 6, 27])
+    want_hmi = bool(with_hmi and acfg.get("magnetic", True))
+    first = [s for s in (slots_before(t0 - avail - pd.Timedelta(days=lag), n=1)[0] for lag in lags) if s not in cache]
+    f.prefetch(list(dict.fromkeys(first)), with_hmi=want_hmi)
+    for lag in lags:
         cutoff = t0 - avail - pd.Timedelta(days=lag)
         for s in slots_before(cutoff, n=3):
             r = row_for(s)

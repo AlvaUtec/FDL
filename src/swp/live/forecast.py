@@ -42,7 +42,7 @@ from .models import run_models
 H = 72
 # Image downloads (jsoc1): per-URL timeout / tries, consecutive network failures before giving up, and a time
 # budget for all the image requests of one run (bundle rules["image_net"] or --rules override these).
-IMAGE_NET = {"timeout_s": 15, "tries": 2, "max_failures": 4, "budget_s": 240}
+IMAGE_NET = {"timeout_s": 15, "tries": 2, "max_failures": 4, "budget_s": 360, "workers": 3}
 
 
 def parse_t0(s):
@@ -286,7 +286,7 @@ def forecast(t0, bundle, work_dir, source="live", archive=None, ace_rule="live",
                 ig = get if get is not default_get else \
                     (lambda u: default_get(u, timeout=net["timeout_s"], tries=net["tries"]))
                 fetch["f"] = Fetcher(work / "images", ig, t0, budget_s=net["budget_s"],
-                                     max_failures=net["max_failures"])
+                                     max_failures=net["max_failures"], workers=net.get("workers", 1))
             rows, log = target_rows(t0, acfg, work / "images", get, shift_h=0, cache=cache, fetcher=fetch["f"])
             diag["image_log"] = log[-120:]
             diag["image_net"] = {**net, **fetch["f"].state()}

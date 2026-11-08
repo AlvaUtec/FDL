@@ -153,6 +153,44 @@ def _pct(res):
     return out
 
 
+def logs_dir(R):
+    """Slurm logs (logs/<job>_<id>.out): ~/FDL/logs on Engaging, or <results>/logs in a copy of the results."""
+    for p in (REPO / "logs", Path(R) / "logs"):
+        if p.exists():
+            return p
+    return None
+
+
+def latest_log(R, pattern):
+    """Newest log file matching pattern (e.g. 'refit-check_*.out'), or None."""
+    d = logs_dir(R)
+    files = sorted(d.glob(pattern), key=lambda f: f.stat().st_mtime) if d else []
+    return files[-1] if files else None
+
+
+def log_block_table(path, header):
+    """Parse a whitespace table printed by a script after the line `header` (pandas to_string with an
+    index called block_start), e.g. refit_check.py's 'TIMSE per 90-day block:'. Returns a DataFrame
+    indexed by block start date."""
+    lines = Path(path).read_text().splitlines()
+    i = next(k for k, l in enumerate(lines) if l.strip().startswith(header))
+    cols = lines[i + 1].split()[1:]
+    rows = []
+    for l in lines[i + 3:]:
+        parts = l.split()
+        if len(parts) != len(cols) + 2:  # date + time+tz + values
+            break
+        rows.append([parts[0]] + [float(x) for x in parts[2:]])
+    return pd.DataFrame(rows, columns=["block_start"] + cols).set_index("block_start")
+
+
+def check_row(df, cand, ref, leads="1-72", period=None):
+    """Row of the new check CSVs (avg_check, omni_s8_check, combo_check, slow_regime_check, refit_check;
+    columns period, leads, cand, ref + the paired statistics) -> dict in percent."""
+    extra = {} if period is None else {"period": period}
+    return summary_row(df, cand, ref, leads, **extra)
+
+
 def summary_row(df, cand, ref, leads="1-72", **extra):
     """Row of an x7 / x7b / s8 summary CSV (same columns as comparisons.csv) -> dict in percent."""
     m = (df.cand == cand) & (df.ref == ref) & (df.leads == leads)

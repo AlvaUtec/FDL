@@ -6,9 +6,6 @@
 # El link del portal (con token secreto) se lee de ../benchlab-starter-kit/.team, FUERA del repo:
 #   cd ../benchlab-starter-kit && cp .team.example .team   (y pegar el link entre las comillas de PORTAL)
 set -euo pipefail
-# Git Bash (MSYS) convierte argumentos tipo "campo=/..." en rutas de Windows ("C:/Program Files/Git/...").
-# Si la firma o el token del formulario empiezan con "/", S3 recibe un valor alterado (403 SignatureDoesNotMatch).
-export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 TEAM="${TEAM_FILE:-../benchlab-starter-kit/.team}"
 ZIP="${ZIP:-submission/_build/prisma_submission.zip}"
@@ -37,14 +34,17 @@ case "${1:-submit}" in
     echo "Estado actual en el portal:"; status
     URL=$(jq -r '.upload.url // empty' "$TMP/p.json" | tr -d '\r')
     [ -n "$URL" ] || die "el portal no devolvió formulario de subida (.upload.url)"
-    ARGS=()
-    while IFS=$'\t' read -r k v; do ARGS+=(--form-string "$k=$v"); done \
+    # Los campos van en un archivo de configuración de curl (-K), no como argumentos: Git Bash (MSYS) convierte
+    # argumentos tipo "campo=/..." en rutas de Windows ("C:/Program Files/Git/..."), y una firma o un token que
+    # empiece con "/" llegaría alterado a S3 (403 SignatureDoesNotMatch, 9 nov). El contenido de un archivo no se toca.
+    CFG="$TMP/form.cfg"; : > "$CFG"; n=0
+    while IFS=$'\t' read -r k v; do printf 'form-string = "%s=%s"\n' "$k" "$v" >> "$CFG"; n=$((n + 1)); done \
       < <(jq -r '.upload.fields | to_entries[] | [.key, .value] | @tsv' "$TMP/p.json" | tr -d '\r')
-    [ "${#ARGS[@]}" -gt 0 ] || die "el formulario de subida no trae campos"
+    [ "$n" -gt 0 ] || die "el formulario de subida no trae campos"
     read -r -p "¿Subir este ZIP como la submission de Prisma (reemplaza la anterior y vuelve a calificar)? [s/N] " ok
     [ "$ok" = "s" ] || die "cancelado"
     # 'file' debe ir al final: S3 ignora lo que venga después.
-    CODE=$(curl -sS -o "$TMP/r.txt" -w '%{http_code}' "${ARGS[@]}" -F "file=@$ZIP" "$URL") || die "falló la subida (red)"
+    CODE=$(curl -sS -o "$TMP/r.txt" -w '%{http_code}' -K "$CFG" -F "file=@$ZIP" "$URL") || die "falló la subida (red)"
     if [ "$CODE" = "204" ]; then
       echo "HTTP 204: el ZIP llegó. El build y el dry run tardan unos minutos: bash submission/tools/submit.sh status"
     else

@@ -6,6 +6,9 @@
 # El link del portal (con token secreto) se lee de ../benchlab-starter-kit/.team, FUERA del repo:
 #   cd ../benchlab-starter-kit && cp .team.example .team   (y pegar el link entre las comillas de PORTAL)
 set -euo pipefail
+# Git Bash (MSYS) convierte argumentos tipo "campo=/..." en rutas de Windows ("C:/Program Files/Git/...").
+# Si la firma o el token del formulario empiezan con "/", S3 recibe un valor alterado (403 SignatureDoesNotMatch).
+export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 TEAM="${TEAM_FILE:-../benchlab-starter-kit/.team}"
 ZIP="${ZIP:-submission/_build/prisma_submission.zip}"

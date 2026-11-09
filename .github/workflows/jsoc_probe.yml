@@ -1,0 +1,52 @@
+# Prueba de red desde un datacenter fuera de MIT (runner de GitHub en Azure): ¿se llega a jsoc1 como
+# lo necesita el contenedor, y qué tan rápido? Solo hace peticiones GET públicas; no usa secretos.
+# Se lanza a mano: GitHub → Actions → "jsoc1 probe" → Run workflow.
+name: jsoc1 probe
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: IP y DNS del runner
+        run: |
+          curl -s -m 10 https://api.ipify.org && echo
+          getent ahosts jsoc1.stanford.edu | head -3
+      - name: Conexión a cada servidor
+        run: |
+          D=$(date -u +%Y/%m/%d); H=$(date -u +%H)
+          for u in "https://jsoc1.stanford.edu/data/aia/synoptic/nrt/$D/" \
+                   "https://jsoc1.stanford.edu/data/hmi/fits/$D/" \
+                   "https://sohoftp.nascom.nasa.gov/sdb/ace/monthly/$(date -u +%Y%m)_ace_swepam_1h.txt" \
+                   "https://services.swpc.noaa.gov/json/rtsw/rtsw_wind_1m.json" \
+                   "https://jsoc.stanford.edu/" "https://api.helioviewer.org/" "https://sdo.gsfc.nasa.gov/"; do
+            curl -s -o /dev/null -m 30 -w "%{http_code} conectar=%{time_connect}s total=%{time_total}s bytes=%{size_download}  $u\n" "$u" \
+              || echo "FALLA (curl $?)  $u"
+          done
+      - name: Latencia de jsoc1 (como el contenedor) - 10 listados y 4 FITS
+        run: |
+          python3 - <<'PY'
+          import re, time, urllib.request
+          from datetime import datetime, timedelta, timezone
+          def get(u):
+              t = time.time()
+              with urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "fdl-swp-probe"}), timeout=30) as r:
+                  b = r.read()
+              return b, time.time() - t
+          now = datetime.now(timezone.utc)
+          fits = []
+          for k in range(10):
+              h = now - timedelta(hours=6 * k + 1)
+              u = f"https://jsoc1.stanford.edu/data/aia/synoptic/nrt/{h:%Y/%m/%d}/H{h:%H}00/"
+              try:
+                  b, s = get(u); n = re.findall(r'href="(AIA\d{8}_\d{4,6}_0193\.fits)"', b.decode("utf-8", "replace"))
+                  print(f"listado {u[-28:]}: {s:5.1f} s, {len(n)} archivos 193"); fits += [u + x for x in n[:1]]
+              except Exception as e:
+                  print(f"listado {u[-28:]}: FALLA {type(e).__name__}: {e}")
+          for u in fits[:4]:
+              try:
+                  b, s = get(u); print(f"FITS {u[-30:]}: {s:5.1f} s, {len(b) / 1e6:.2f} MB")
+              except Exception as e:
+                  print(f"FITS {u[-30:]}: FALLA {type(e).__name__}: {e}")
+          PY

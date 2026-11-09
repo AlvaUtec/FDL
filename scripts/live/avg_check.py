@@ -13,9 +13,13 @@ Rules, fixed before running:
   (2) the r25 image Ridge replaces the s8 one inside the average only if avg_r25 is better than avg on
       2025-07 onwards (1-72 h, verdict "better") and not worse at 1-24 h.
 October 2026 alone is printed as a smoke test (one partial block: it cannot tell 1-2 % apart).
+--target y0 (9 Nov, Trillium has not yet fixed whether the official series keeps the ACE status 1-8 hours):
+the same comparisons scored on status-0 targets only (the v4h_insitu dataset), to check that the choice holds
+under either convention. Output to $SWP_RESULTS/avg_check_y0.
 
-    OPENBLAS_NUM_THREADS=1 python scripts/live/avg_check.py
+    OPENBLAS_NUM_THREADS=1 python scripts/live/avg_check.py [--target y0]
 """
+import argparse
 import json
 import sys
 from pathlib import Path
@@ -60,6 +64,10 @@ def compare(Y, P, T, pairs, period):
 
 
 def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--target", default="y8", choices=["y8", "y0"],
+                    help="y8: status <= 8 targets (as decided); y0: status-0 targets only")
+    args = ap.parse_args()
     WA = json.load(open(RESULTS / "x7_s8" / "x7b_weights.json"))["cand_s8"]
     WB = json.load(open(RESULTS / "omni_s8" / "weights.json"))["cand_s8"]
     assert WA["ensemble"] == "v4h_s8" and WB["ensemble"] == "v4oh_s8", (WA["ensemble"], WB["ensemble"])
@@ -71,6 +79,18 @@ def main():
     sp = np.asarray(ds["split"])
     cad = np.isin(tt.hour, c8["evaluate"]["issue_hours_utc"])
     Yall = pd.DataFrame(np.asarray(ds["Y"], np.float64), index=tt)
+    if args.target == "y0":                     # status-0 targets of the same hours (status-0 dataset)
+        c0 = load_cfg(ROOT / "configs" / "trained_v4h_insitu.yaml")
+        ds0, _ = D.load(run_dir(c0) / "dataset")
+        t00 = pd.DatetimeIndex(pd.to_datetime(np.asarray(ds0["t0"]), utc=True))
+        Y0 = pd.DataFrame(np.asarray(ds0["Y"], np.float64), index=t00)
+        Y0 = Y0[~Y0.index.duplicated()].reindex(tt)
+        both = np.isfinite(Y0.to_numpy()) & np.isfinite(Yall.to_numpy())
+        d = np.abs(Y0.to_numpy()[both] - Yall.to_numpy()[both])
+        assert d.size and d.max() < 1e-3, f"status-0 targets differ between the datasets ({d.max() if d.size else 'no pairs'})"
+        print(f"target y0: {np.isfinite(Y0.to_numpy()).sum():,} status-0 pairs vs {np.isfinite(Yall.to_numpy()).sum():,} "
+              "status <= 8 pairs over all issue times", flush=True)
+        Yall = Y0
     rows, P_hold = [], None
     for k in ("test", "holdout"):
         T = tt[cad & (sp == D.SPLIT_CODES[k])]
@@ -88,7 +108,7 @@ def main():
         rows += compare(Y, P, T, pairs, k)
         print(f"{k}: {len(T)} issue times {T.min():%Y-%m-%d} -> {T.max():%Y-%m-%d}", flush=True)
     df = pd.DataFrame(rows)
-    out = RESULTS / "avg_check"
+    out = RESULTS / ("avg_check" if args.target == "y8" else "avg_check_y0")
     out.mkdir(parents=True, exist_ok=True)
     df.to_csv(out / "avg_check.csv", index=False)
     pd.set_option("display.width", 220)

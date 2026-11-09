@@ -221,6 +221,26 @@ def build_features(t0_ns, acfg, data_root, table=None):
                 cols.append(Xm)
                 names += nm
                 info[f"coverage_{kind}0_{ex}"] = float(np.isfinite(Xm[:, -1]).mean()) if Xm.shape[1] else np.nan
+    for ext in acfg.get("extra") or []:
+        # 9 Nov (DINO): extra per-target tables with the same layout (target_utc, t_obs, quality, error +
+        # feature columns starting with `prefix`), aligned at the same lags as the coronal-hole features.
+        # Offline they are read from DATA/<dir>; live (table given) the columns must already be in the table.
+        pre = ext["prefix"]
+        dfe = df if table is not None else load_table(Path(data_root) / ext["dir"], acfg.get("drop_bad_quality", True))
+        feats = [c for c in dfe.columns if c.startswith(pre)]
+        if not feats:
+            continue
+        g = dfe[np.isfinite(dfe[feats[0]].to_numpy(float))]
+        times = g._t.to_numpy()
+        F = g[feats].to_numpy(np.float32)
+        info[f"n_{pre}"] = int(len(g))
+        for lag in ext.get("lags_days", lags):
+            cutoff = t0 - avail - lag * day
+            i = np.searchsorted(times, cutoff, side="right") - 1
+            j = np.maximum(i, 0)
+            ok = (i >= 0) & ((cutoff - times[j]) <= max_age) if len(times) else np.zeros(len(t0), bool)
+            cols.append(np.where(ok[:, None], F[j], np.nan) if len(times) else np.full((len(t0), len(feats)), np.nan))
+            names += [f"{c}_lag{lag}d" for c in feats]
     X = np.concatenate(cols, axis=1).astype(np.float32)
     if acfg.get("availability_flag", False):
         # 1 where any image feature exists, 0 otherwise (before SDO, 2010-05). Lets a model train on the

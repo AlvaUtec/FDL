@@ -45,7 +45,9 @@ def test_s8avg_cand_is_the_mean_of_s8_and_omni():
     r = EB.build_systems("s8avg_r25", False, W8, WB)
     assert all(x["image_ridge"] == "x3h_kmunet_s8_r25" for x in r["cand"]["members"])
     assert r["lag7"]["image_ridge"] == "x3h_kmunet_lag7_s8"
-    for x in m + r["cand"]["members"]:
+    r6 = EB.build_systems("s8avg_r26", False, W8, WB)
+    assert all(x["image_ridge"] == "x3h_kmunet_s8_r26" == x["regime"] for x in r6["cand"]["members"])
+    for x in m + r["cand"]["members"] + r6["cand"]["members"]:
         for f in ("ensemble", "image_ridge"):
             assert (ROOT / "configs" / f"trained_{x[f]}.yaml").exists(), x[f]
 

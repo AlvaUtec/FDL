@@ -55,6 +55,7 @@ S8_RUNS = {"v4h_insitu": "v4h_s8", "x3h_kmunet": "x3h_kmunet_s8",       # status
            "v4h_lag13": "v4h_lag13_s8", "x3h_kmunet_lag13": "x3h_kmunet_lag13_s8"}
 OMNI_RUNS = {**S8_RUNS, "v4h_insitu": "v4oh_s8"}
 R25 = {"x3h_kmunet": "x3h_kmunet_s8_r25"}      # image Ridge + regime trained to 2023-06 (refit r25, 4-5 Nov)
+R26 = {"x3h_kmunet": "x3h_kmunet_s8_r26"}      # same, trained to 2024-06 (9 Nov; only if r25_check.py --img r26 passes)
 S8R = {"ace_status_max": 8}
 SETS = {"s0": {}, "s8": {"rules": S8R, "runs": S8_RUNS, "weights_key": "{}_s8"},
         # option B (6 Nov): the s8 candidate with the OMNI in-situ ensemble; weights from omni_s8_check.py
@@ -64,7 +65,9 @@ SETS = {"s0": {}, "s8": {"rules": S8R, "runs": S8_RUNS, "weights_key": "{}_s8"},
         # (same weights / lambda), only if avg_check.py says so
         "s8avg": {"rules": S8R, "runs": S8_RUNS, "weights_key": "{}_s8", "average": "s8omni"},
         "s8omni_r25": {"rules": S8R, "runs": {**OMNI_RUNS, **R25}, "weights_key": "{}_s8"},
-        "s8avg_r25": {"rules": S8R, "runs": {**S8_RUNS, **R25}, "weights_key": "{}_s8", "average": "s8omni_r25"}}
+        "s8avg_r25": {"rules": S8R, "runs": {**S8_RUNS, **R25}, "weights_key": "{}_s8", "average": "s8omni_r25"},
+        "s8omni_r26": {"rules": S8R, "runs": {**OMNI_RUNS, **R26}, "weights_key": "{}_s8"},
+        "s8avg_r26": {"rules": S8R, "runs": {**S8_RUNS, **R26}, "weights_key": "{}_s8", "average": "s8omni_r26"}}
 
 
 def build_systems(set_name, with_lag13, W, W2=None):

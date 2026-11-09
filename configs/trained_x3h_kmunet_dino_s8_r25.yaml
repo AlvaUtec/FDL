@@ -1,0 +1,91 @@
+# DINO stage 1 (9 Nov): x3h_kmunet_s8_r25 + DINOv2 embeddings of the 193/211 images (scripts/aia/dino_embed.py,
+# dino_pca.py: 3 x 8 principal components, PCA fitted on the training targets), at the same lags. Same splits as
+# r25; compared with r25 on 2025-07 onwards (scripts/live/r25_check.py --img x3h_kmunet_dino_s8_r25
+# --ref-img x3h_kmunet_s8_r25). Offline only: not packaged until the live part exists.
+run_name: x3h_kmunet_dino_s8_r25
+data:
+  source: ace_rtsw                 # ace_rtsw (NOAA real-time = scored product) | ace_l2_hourly
+  l2_hourly_file: ace_l2_caltech_asc/processed/ACE_AllYears_HourlyCadence.h5
+  rtsw_dir: ace_rtsw_noaa
+  status_max: 8                    # keep status 1-8 rows (swp.data.ace_rtsw.parse_rtsw_file)
+
+dataset:
+  horizon_h: 72
+  availability_lag_h: 1            # row labelled t (start of hour) is usable from t+1h
+  issue_every_h: 1                 # one sample per hour (training AND stored predictions)
+  seq_hours: 168                   # CNN input window (7 days)
+  compression: true                # Exp X3h: SIR compression features (dataset.compression_features)
+
+splits:                            # r25 (4 Nov): trained up to mid-2023, validated 2023-10 -> 2025-03,
+  train:   ["2010-06-01", "2023-06-30"]   # tested on 2025-07 onwards (the live-like period, never used to choose)
+  val:     ["2023-10-01", "2025-03-31"]
+  test:    ["2025-07-01", null]
+  holdout: ["2099-01-01", null]           # unused
+
+aia:                               # coronal-hole features (src/swp/features/aia.py)
+  dir: ch_features                 # under $SWP_DATA (scripts/aia/extract_features.py)
+  extractors: [kmunet]
+  lags_days: [0, 1, 2, 3, 4, 5, 6, 27]
+  availability_min: 18             # T_OBS <= t0 - 18 min: live NRT latency ~16 min; images taken at HH:40
+  max_age_h: 14                    # 171 and HMI exist at 2 target times per day
+  magnetic: true                   # HMI-based features (mean B_r, flux imbalance) inside each mask
+  global: true                     # disk brightness, active-region proxy (ca_unc / vote_unc go with ca / vote)
+  drop_bad_quality: true
+  extra:                           # DINO stage 1: extra per-target table, same lags (features.aia.build_features)
+    - {dir: dino_features, prefix: "dino_"}
+
+timse_weight:                      # loss weights = official TIMSE on 90-day blocks
+  thresholds: unique
+  block_days: 90
+  issue_hours_utc: [0, 6, 12, 18]
+
+loss_weighting: timse              # weight = w_TIMSE(y) from timse_weight below
+
+models_file: configs/tuned/v1_mse_best.yaml
+
+models:
+  ridge:
+    alphas: [0.1, 1, 10, 100, 1000, 10000, 100000]
+  xgb:
+    n_tasks: 8                     # Slurm array size; the 72 leads are split across tasks
+    n_estimators: 4000
+    learning_rate: 0.03
+    max_depth: 7
+    min_child_weight: 20
+    subsample: 0.8
+    colsample_bytree: 0.6
+    early_stopping_rounds: 150
+  nn:
+    seeds: [0, 1, 2, 3, 4]         # one Slurm array task per seed -> ensemble
+    epochs: 60
+    batch_size: 4096
+    lr: 0.002
+    weight_decay: 0.0001
+    patience: 8
+    hidden: 256
+    channels: 64
+    dropout: 0.1
+
+
+predict:
+  n_shards: 16                     # Slurm array size per model for the prediction jobs
+  nn_per_seed: true                # also write nn_seed<k> predictions (seed noise)
+
+evaluate:
+  issue_hours_utc: [0, 6, 12, 18]  # headline metrics at the Benchlab cadence
+  block_days: 90                   # TIMSE_90d and the paired comparison
+  paired_refs: [blend, ridge]      # every model is compared with these
+  report_holdout: false
+  speed_bins: [0, 350, 400, 450, 500, 550, 600, 700, 2000]
+  event_threshold_kms: 550         # fast-wind event detection (POD/FAR/HSS)
+  # approximate solar-cycle phases (SILSO), by calendar year
+  phases:
+    "C23 max":      [2000, 2002]
+    "C23 decline":  [2003, 2006]
+    "C23/24 min":   [2007, 2009]
+    "C24 rise":     [2010, 2011]
+    "C24 max":      [2012, 2014]
+    "C24 decline":  [2015, 2017]
+    "C24/25 min":   [2018, 2020]
+    "C25 rise":     [2021, 2022]
+    "C25 max":      [2023, 2026]

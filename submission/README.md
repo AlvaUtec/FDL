@@ -24,28 +24,43 @@ Source code: https://github.com/AlvaUtec/FDL (package `src/swp`; this ZIP ships 
 
 Total download: tens of MB per run. Other declared domains are fallbacks for provider changes.
 
-## Model (weights in `bundle/`, exported from our training runs; `bundle/manifest.json` lists md5 + versions)
-1. In-situ ensemble **v4h**: mean of Ridge, 72 XGBoost models (one per lead) and a 1-D CNN over the last
-   168 h (5 seeds), on 291+ ACE features (speed, density, temperature, Bt, Bz, 27/54-day recurrence,
-   compression features), trained with weights from the official TIMSE (thresholds = unique observed speeds).
+## Model (bundle `candidate_v5avg_r25`; `/app/bundle/manifest.json` lists md5 + versions)
+1. Two in-situ ensembles, each the mean of Ridge, 72 XGBoost models (one per lead) and a 1-D CNN over the
+   last 168 h (5 seeds), on 291+ ACE features (speed, density, temperature, Bt, Bz, 27/54-day recurrence,
+   compression features), trained with weights from the official TIMSE (thresholds = unique observed speeds):
+   **v4h_s8** (ACE 2000–2016) and **v4oh_s8** (cleaned OMNI 1973–1999, rescaled to ACE, + ACE 2000–2016).
+   ACE hours with status 1–8 that carry values are used as inputs and targets.
 2. **x3h** Ridge with coronal-hole features: a small U-Net (1.9 M parameters, trained on the published
    Inceoglu et al. maps of Collin et al. 2024) segments coronal holes on AIA 193/211; features per lag and
-   HMI magnetic features (empty when HMI is unavailable).
-3. Blend per lead band `y = w·v4h + (1 − w)·x3h` (w = 0.85 / 0.60 / 0.55 for 1–24 / 25–48 / 49–72 h) and a
-   fast-wind regime correction `y' = y + λ·p·(expert − y)` (p = P(V ≥ 550) from an XGBoost detector per lead,
-   expert = Ridge trained on V ≥ 500; λ = 0.75 / 1 / 1).
-4. If ACE speed is missing for ≥ 6 h (≥ 12 h) up to t0, the same structure trained for that gap (lag7 / lag13).
-5. Fallback chain: no images → v4h only; a member fails → remaining members; no usable ACE → persistence;
-   nothing → 420 km/s. Output clipped to 200–1500 km/s.
-Training: ACE 2000–2016 (images 2010-06 → 2016), validation 2017–2020, test 2021-04 → 2025-03, blocks of
-90 days. Replay of 40 past t0 through this code reproduces the offline predictions (≤ 0.0001 km/s).
+   HMI magnetic features (empty when HMI is unavailable). Trained 2010-06 → 2023-06 (validation 2023-10 →
+   2025-03).
+3. For each ensemble, a blend per lead band `y = w·ens + (1 − w)·x3h` and a fast-wind regime correction
+   `y' = y + λ·p·(expert − y)` (p = P(V ≥ 550) from an XGBoost detector per lead, expert = Ridge trained on
+   V ≥ 500): w = 0.85 / 0.60 / 0.55 and λ = 0.75 / 1 / 1 with v4h_s8; w = 0.90 / 0.65 / 0.55 and
+   λ = 0.50 / 1 / 1 with v4oh_s8 (1–24 / 25–48 / 49–72 h, chosen on validation). **The forecast is the mean of
+   the two systems.**
+4. If ACE speed is missing for ≥ 6 h up to t0, the same structure trained for that gap (lag7: inputs end at
+   t0 − 7 h).
+5. Fallback chain: no images → mean of the two ensembles; a member fails → remaining members; no usable ACE
+   (or a speed gap ≥ 72 h) → persistence; nothing → 420 km/s. Output clipped to 200–1500 km/s.
+Evaluation: paired comparison on 90-day blocks (test 2021-04 → 2025-03, recent period 2025-07 →). Replay of 40
+past t0 through this code reproduces the offline predictions (median 3.5e-5 km/s), and the container gives the
+same 72 values as our training environment for a recorded live t0 (max difference 0.0000 km/s).
+
+## Weights: downloaded once at build time
+The ZIP carries no weights (the platform did not process our ~400 MiB ZIP). `bundle_src/source.json` holds the
+URL and md5 of the bundle zip, published as a public GitHub Release
+(https://github.com/AlvaUtec/prisma-swp-bundles/releases/tag/bundles-v1). During `docker build`,
+`fetch_bundle.py` (standard library only) downloads it to `/app/bundle`, checks the zip md5 and the md5 of
+every file against `manifest.json`, and **fails the build** on any mismatch, so the image always holds exactly
+the exported model. Nothing is downloaded from GitHub at run time (it is not a run-time data source).
 
 ## Build and dependencies
 `public.ecr.aws/docker/library/python:3.11.16-slim`; CPU-only torch 2.14.0; versions pinned in
 `requirements.txt` (same as the training environment); our package installed with `pip install --no-deps`.
-Resources: 8192 CPU units / 32768 MiB. Typical run: 1–2.5 min plus image pull.
+Resources: 8192 CPU units / 32768 MiB. Typical run: under 1 min plus image pull (dry run on the platform: 51 s).
 
 ## Reproducibility
-`swp/` is the exact code; `bundle/manifest.json` records the git commit, package versions and md5 of every
-weight file. Training configs are in `bundle/runs/<run>/config.yaml`; the full pipeline (data download,
+`swp/` is the exact code; `/app/bundle/manifest.json` records the git commit, package versions and md5 of every
+weight file. Training configs are in `/app/bundle/runs/<run>/config.yaml`; the full pipeline (data download,
 training, evaluation, bundle export with `scripts/live/export_bundle.py`) is in the repository.

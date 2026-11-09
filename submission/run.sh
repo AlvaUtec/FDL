@@ -45,6 +45,8 @@ fi
 # ==============================================================
 
 echo "[run] produced $(wc -c < "$OUT") bytes"
+# The forecast itself in the log (653-662 bytes), to compare live runs with our offline reproduction.
+echo "[forecast] $(tr -d '\n' < "$OUT" 2>/dev/null)"
 if ! /app/upload.sh "$OUT"; then
     echo "[run] upload failed, retrying in 10 s"
     sleep 10

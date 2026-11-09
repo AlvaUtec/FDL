@@ -91,7 +91,7 @@ def main():
               + ", ".join(f"{b:%Y-%m} {x:+.1f}" for b, x in mrel.items()))
         piv.to_csv(out / f"blocks_{tgt}.csv")
         mrel.to_csv(out / f"periods30_{tgt}.csv")
-        for leads in ("1-24", "25-48", "49-72"):
+        for leads in ("1-72", "1-24", "25-48", "49-72"):
             lo, hi = map(int, leads.split("-"))
             s = slice(lo - 1, hi)
             t2 = block_table(Y[:, s], {k: P[k][:, s] for k in ("avg", "avg_new")}, T)

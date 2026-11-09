@@ -113,7 +113,7 @@ def nrt(emb, pca, sd, n, start, end):
         S = pd.DataFrame(S)
         print(S.round(3).to_string(index=False))
         print(f"   worst PC: mean |diff| {S.mae_sd.max():.3f} sd ({S.pc[S.mae_sd.idxmax()]}), max {S.max_abs_sd.max():.3f} sd; "
-              f"lowest corr {S.corr.min():.3f}")
+              f"lowest corr {S['corr'].min():.3f}")
         S.to_csv(RESULTS / "dino" / "parity_nrt_summary.csv", index=False)
     return df
 

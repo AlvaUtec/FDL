@@ -32,8 +32,11 @@ RUN pip install -r /tmp/requirements.txt
 COPY swp/ /tmp/swp/
 RUN pip install --no-deps /tmp/swp && rm -rf /tmp/swp
 
-# Model bundle (weights, configs, blend weights, rules, manifest with md5) and run-time files.
-COPY bundle/ /app/bundle/
+# Model bundle (weights, configs, blend weights, rules, manifest with md5): installed by fetch_bundle.py from
+# bundle_src/ (the bundle zip itself, or a public URL in source.json, downloaded here). The zip md5 and every file
+# are checked against the bundle's manifest.json; any mismatch fails the build. Run-time files below.
+COPY bundle_src/ /tmp/bundle_src/
+RUN python /tmp/bundle_src/fetch_bundle.py /tmp/bundle_src /app/bundle && rm -rf /tmp/bundle_src
 COPY rules.json fallback.py /app/
 ENV SWP_BUNDLE=/app/bundle SWP_KMUNET=/app/bundle/unet/unet.pt
 

@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
 """Assemble the Benchlab submission ZIP (standard library only; runs on Windows, Linux, Engaging).
 
-    python submission/build_zip.py --bundle <candidate_vN.zip | bundle dir> --kit <benchlab-starter-kit>
-                                   [--bundle-md5 <md5 of the zip>] [--with-local-tests]
+    python submission/build_zip.py --bundle <candidate_vN.zip> --bundle-md5 <md5> --kit <benchlab-starter-kit>
+                                   [--bundle-url <public URL of that same zip>] [--with-local-tests]
+
+With --bundle-url the ZIP does NOT carry the weights: the Docker build downloads the zip from that URL and checks
+its md5 and manifest (fetch_bundle.py). The local --bundle is still verified here and must be the same file.
+Why (9 Nov): the Benchlab pipeline silently ignored our 380 MiB ZIP (1.27 GiB uncompressed) while it processed
+3 KB-250 MiB test ZIPs right away.
 
 Steps: stage submission/ files + upload.sh (unchanged, from the official kit) + our package (pyproject.toml
 + src/swp) + the bundle into submission/_build/pkg (text files with LF endings) -> check every bundle file
@@ -26,6 +31,7 @@ MiB = 1024 ** 2
 LIMIT_ZIP, LIMIT_RAW = 500 * MiB, 2048 * MiB
 OWN_FILES = ["Dockerfile", "README.md", "submission.json", "run.sh", "fallback.py",
              "requirements.txt", "rules.json", ".dockerignore"]
+import tempfile  # noqa: E402
 TEXT_SUFFIXES = {".sh", ".py", ".json", ".txt", ".md", ".toml", ".yaml", ".yml", ""}
 # Fargate combinations accepted by Benchlab (cpu_units -> memory_mib range, step)
 FARGATE = {1024: (2048, 8192, 1024), 2048: (4096, 16384, 1024), 4096: (8192, 30720, 1024),
@@ -107,7 +113,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--bundle", required=True, type=Path)
     ap.add_argument("--kit", required=True, type=Path, help="clone of Trillium-Technologies/benchlab-starter-kit")
-    ap.add_argument("--bundle-md5", default=None)
+    ap.add_argument("--bundle-md5", required=True)
+    ap.add_argument("--bundle-url", default=None, help="public URL of the same bundle zip (downloaded at build time)")
     ap.add_argument("--with-local-tests", action="store_true")
     ap.add_argument("--build-dir", type=Path, default=SUB / "_build")
     a = ap.parse_args()
@@ -133,7 +140,21 @@ def main():
             dst = pkg / "swp" / "src" / "swp" / f.relative_to(REPO / "src" / "swp")
             copy_text(f, dst) if f.suffix in TEXT_SUFFIXES else (dst.parent.mkdir(parents=True, exist_ok=True),
                                                                  shutil.copy2(f, dst))
-    stage_bundle(a.bundle, pkg / "bundle", a.bundle_md5)
+    if not a.bundle.is_file():
+        fail("--bundle must be the bundle .zip")
+    with tempfile.TemporaryDirectory() as tmp:                  # verify md5 + manifest, then discard
+        stage_bundle(a.bundle, Path(tmp) / "bundle", a.bundle_md5)
+    bsrc = pkg / "bundle_src"
+    bsrc.mkdir()
+    copy_text(SUB / "fetch_bundle.py", bsrc / "fetch_bundle.py")
+    src_meta = {"md5": a.bundle_md5.lower()}
+    if a.bundle_url:
+        src_meta["url"] = a.bundle_url
+        print(f"bundle: NOT in the ZIP, downloaded at build time from {a.bundle_url}")
+    else:
+        shutil.copy2(a.bundle, bsrc / "bundle.zip")
+        print("bundle: embedded in the ZIP (bundle_src/bundle.zip)")
+    (bsrc / "source.json").write_text(json.dumps(src_meta, indent=1) + "\n")
 
     if a.with_local_tests:
         lt = a.kit / "submission_pack" / "local_tests"

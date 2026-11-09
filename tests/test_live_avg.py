@@ -42,7 +42,7 @@ def patched(monkeypatch):
         diag["ensemble_members"] = {"ok": ["ridge"], "errors": {}}
         return ENS[run].copy(), None
 
-    def image_part(bundle, sysd, frame, t0, diag, table_fn):
+    def image_part(bundle, sysd, frame, t0, diag, table_fn, extra_tables=None):
         calls["img"] += 1
         return RB.copy(), P.copy(), E.copy()
     monkeypatch.setattr(F, "ensemble", ensemble)

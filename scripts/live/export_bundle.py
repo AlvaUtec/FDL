@@ -23,6 +23,9 @@ live rule ace_status_max 8 (the container must read ACE exactly as the models we
 A + B average (8 Nov): "cand" = mean of the s8 and the OMNI candidates; without lag13 to fit the ZIP:
     python scripts/live/export_bundle.py --set s8avg --weights $SWP_RESULTS/x7_s8/x7b_weights.json \
         --weights2 $SWP_RESULTS/omni_s8/weights.json --out $SWP_RESULTS/bundle/candidate_v5avg
+DINO (9 Nov, --set s8avg_r25_dino): the r25 average with the image Ridge + regime of x3h_kmunet_dino_s8_r25; adds
+    dino/repo/                 the DINOv2 hub code (torch.hub cache), loaded with source="local", no network
+    dino/dinov2_vits14_pretrain.pth, dino/pca.npz   the frozen ViT weights and the PCA of dino_pca.py
 """
 import argparse
 import hashlib
@@ -55,7 +58,8 @@ S8_RUNS = {"v4h_insitu": "v4h_s8", "x3h_kmunet": "x3h_kmunet_s8",       # status
            "v4h_lag13": "v4h_lag13_s8", "x3h_kmunet_lag13": "x3h_kmunet_lag13_s8"}
 OMNI_RUNS = {**S8_RUNS, "v4h_insitu": "v4oh_s8"}
 R25 = {"x3h_kmunet": "x3h_kmunet_s8_r25"}      # image Ridge + regime trained to 2023-06 (refit r25, 4-5 Nov)
-R26 = {"x3h_kmunet": "x3h_kmunet_s8_r26"}      # same, trained to 2024-06 (9 Nov; only if r25_check.py --img r26 passes)
+R26 = {"x3h_kmunet": "x3h_kmunet_s8_r26"}      # same, trained to 2024-06 (9 Nov; did not pass r25_check)
+DINO = {"x3h_kmunet": "x3h_kmunet_dino_s8_r25"}  # r25 + DINOv2 features (9 Nov, stage 1; did not pass r25_check)
 S8R = {"ace_status_max": 8}
 SETS = {"s0": {}, "s8": {"rules": S8R, "runs": S8_RUNS, "weights_key": "{}_s8"},
         # option B (6 Nov): the s8 candidate with the OMNI in-situ ensemble; weights from omni_s8_check.py
@@ -67,7 +71,9 @@ SETS = {"s0": {}, "s8": {"rules": S8R, "runs": S8_RUNS, "weights_key": "{}_s8"},
         "s8omni_r25": {"rules": S8R, "runs": {**OMNI_RUNS, **R25}, "weights_key": "{}_s8"},
         "s8avg_r25": {"rules": S8R, "runs": {**S8_RUNS, **R25}, "weights_key": "{}_s8", "average": "s8omni_r25"},
         "s8omni_r26": {"rules": S8R, "runs": {**OMNI_RUNS, **R26}, "weights_key": "{}_s8"},
-        "s8avg_r26": {"rules": S8R, "runs": {**S8_RUNS, **R26}, "weights_key": "{}_s8", "average": "s8omni_r26"}}
+        "s8avg_r26": {"rules": S8R, "runs": {**S8_RUNS, **R26}, "weights_key": "{}_s8", "average": "s8omni_r26"},
+        "s8omni_r25_dino": {"rules": S8R, "runs": {**OMNI_RUNS, **DINO}, "weights_key": "{}_s8"},
+        "s8avg_r25_dino": {"rules": S8R, "runs": {**S8_RUNS, **DINO}, "weights_key": "{}_s8", "average": "s8omni_r25_dino"}}
 
 
 def build_systems(set_name, with_lag13, W, W2=None):
@@ -175,6 +181,9 @@ def main():
                     help="x7b_weights.json (x7b_gaps.py): w / lambda per system, keys <system> or <system>_s8")
     ap.add_argument("--weights2", default=None,
                     help="sets with an average (s8avg*): weights of the second member (omni_s8/weights.json)")
+    ap.add_argument("--dino-repo", default=None, help="DINOv2 hub code (default: torch hub cache)")
+    ap.add_argument("--dino-weights", default=None, help="dinov2_vits14_pretrain.pth (default: torch hub cache)")
+    ap.add_argument("--dino-pca", default=str(RESULTS / "dino" / "pca.npz"))
     a = ap.parse_args()
     out = Path(a.out)
     if out.exists():
@@ -227,6 +236,18 @@ def main():
                 for f in files:
                     shutil.copy(f, dst / "models" / fam / f.name)
             sizes[f"{name}/{fam}"] = sum(f.stat().st_size for f in (dst / "models" / fam).iterdir())
+    dino_runs = [n for n in need if any(str(e.get("prefix", "")).startswith("dino")
+                                        for e in (load_cfg(ROOT / "configs" / f"trained_{n}.yaml").get("aia") or {}).get("extra") or [])]
+    if dino_runs:                                       # 9 Nov: DINOv2 code, weights and PCA for the live features
+        import torch
+        hub = Path(torch.hub.get_dir())
+        repo, w = Path(a.dino_repo or hub / "facebookresearch_dinov2_main"), Path(a.dino_weights or hub / "checkpoints" / "dinov2_vits14_pretrain.pth")
+        d = out / "dino"
+        shutil.copytree(repo, d / "repo", ignore=shutil.ignore_patterns(".git", "__pycache__", "notebooks", "*.ipynb", "*.png", "*.jpg"))
+        shutil.copy(w, d / w.name)
+        shutil.copy(a.dino_pca, d / "pca.npz")
+        sizes["dino"] = sum(f.stat().st_size for f in d.rglob("*") if f.is_file())
+        print(f"  dino ({', '.join(dino_runs)}): repo {repo}, weights {w.name}, pca {a.dino_pca}")
     (out / "unet").mkdir()
     shutil.copy(a.unet, out / "unet" / "unet.pt")
     if Path(a.unet + ".json").exists():                 # architecture (base, depth) read by aia.unet.load_model

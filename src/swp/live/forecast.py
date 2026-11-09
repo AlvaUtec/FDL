@@ -81,6 +81,13 @@ class Bundle:
             self._names[run] = json.load(open(self.root / "runs" / run / "feature_names.json"))
         return self._names[run]
 
+    def dino_process(self, acfg):
+        """9 Nov: process_target + DINO columns for image runs with aia.extra (dino_); None otherwise."""
+        if "_dino" not in self._models:
+            from .images import dino_process
+            self._models["_dino"] = dino_process(self.root, acfg, threads=os.environ.get("SWP_TORCH_THREADS"))
+        return self._models["_dino"]
+
     def models(self, run, fams):
         key = (run, tuple(fams))
         if key not in self._models:
@@ -142,7 +149,7 @@ def ensemble(bundle, run, frame, t0, diag):
     return np.mean(preds, axis=0), f
 
 
-def image_part(bundle, sysd, frame, t0, diag, table_fn):
+def image_part(bundle, sysd, frame, t0, diag, table_fn, extra_tables=None):
     """x3h Ridge and regime predictions for t0, or None. table_fn(shift_h) -> prepared image table."""
     from ..features import aia as AIA
     from .images import image_features
@@ -164,7 +171,7 @@ def image_part(bundle, sysd, frame, t0, diag, table_fn):
             diag["image_rows"][-1]["n_after_quality"] = int(len(table))
             if not len(table):
                 continue
-        xa, na, has0 = image_features(t0, acfg, table)
+        xa, na, has0 = image_features(t0, acfg, table, extra_tables=extra_tables)
         if has0:
             break
     else:
@@ -287,7 +294,10 @@ def forecast(t0, bundle, work_dir, source="live", archive=None, ace_rule="live",
                     (lambda u: default_get(u, timeout=net["timeout_s"], tries=net["tries"]))
                 fetch["f"] = Fetcher(work / "images", ig, t0, budget_s=net["budget_s"],
                                      max_failures=net["max_failures"], workers=net.get("workers", 1))
-            rows, log = target_rows(t0, acfg, work / "images", get, shift_h=0, cache=cache, fetcher=fetch["f"])
+            proc = bundle.dino_process(acfg) if acfg.get("extra") else None
+            c = cache.setdefault("dino" if proc else "ch", {})   # rows with / without the DINO columns
+            rows, log = target_rows(t0, acfg, work / "images", get, shift_h=0, cache=c, fetcher=fetch["f"],
+                                    process=proc)
             diag["image_log"] = log[-120:]
             diag["image_net"] = {**net, **fetch["f"].state()}
             return pd.DataFrame(rows) if rows else None
@@ -298,7 +308,8 @@ def forecast(t0, bundle, work_dir, source="live", archive=None, ace_rule="live",
                     continue
                 key = (m["image_ridge"], m["regime"])   # members sharing the image Ridge compute it once
                 if key not in ips:
-                    ips[key] = image_part(bundle, m, frame, t0, diag, table_fn)
+                    ips[key] = image_part(bundle, m, frame, t0, diag, table_fn,
+                                          extra_tables=(archive or {}).get("extra") if source == "archive" else None)
                 if ips[key] is None:
                     continue
                 rb, p, e = ips[key]
@@ -367,7 +378,9 @@ def main(argv=None):
         cfg = b.cfg(b.systems["cand"]["ensemble"])
         acfg = b.cfg(b.systems["cand"]["image_ridge"])["aia"]
         archive = {"frame": load_frame(cfg["data"]),
-                   "table": AIA.load_table(DATA / acfg.get("dir", "ch_features"), acfg.get("drop_bad_quality", True))}
+                   "table": AIA.load_table(DATA / acfg.get("dir", "ch_features"), acfg.get("drop_bad_quality", True)),
+                   "extra": {e["dir"]: AIA.load_table(DATA / e["dir"], acfg.get("drop_bad_quality", True))
+                             for e in acfg.get("extra") or []}}
     try:
         y, diag = forecast(a.t0, a.bundle, work, a.source, archive, a.ace_rule,
                            rules_override=json.loads(a.rules) if a.rules else None)

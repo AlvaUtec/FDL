@@ -256,12 +256,37 @@ def target_rows(t0, acfg, work_dir, get, shift_h=0, with_hmi=True, process=None,
     return list(cache.values()), f.log
 
 
-def image_features(t0, acfg, table, data_root=None):
+def image_features(t0, acfg, table, data_root=None, extra_tables=None):
     """aia.build_features for one t0 from a prepared table. Returns (x (F,), names, lag0 present)."""
     from ..features import aia
     X, names, info = aia.build_features(np.array([pd.Timestamp(t0).tz_convert("UTC").value]), acfg, data_root,
-                                        table=table)
+                                        table=table, extra_tables=extra_tables)
     ex = acfg.get("extractors", ["kmunet"])[0]
     lag0 = [i for i, n in enumerate(names) if n == f"{ex}_frac_lag{acfg.get('lags_days', [0])[0]}d"]
     return X[0], names, bool(lag0 and np.isfinite(X[0, lag0[0]]))
 
+
+
+def dino_process(bundle_root, acfg, threads=None, process=None):
+    """9 Nov (DINO stage 1): a process_target that also adds the DINO columns of aia.extra (prefix dino_) to
+    each live row, computed with the training code (swp.aia.dino) from the bundle's dino/ folder (ViT code and
+    weights, pca.npz). Rows where the DINO part fails, or whose 193 / 211 QUALITY is not 0 (the NRT bit aside),
+    get NaN DINO columns (offline those targets were dropped from the DINO table). None if the run has no DINO."""
+    if not any(str(e.get("prefix", "")).startswith("dino") for e in (acfg.get("extra") or [])):
+        return None
+    from ..aia import dino as DN
+    if process is None:
+        from ..aia.features import process_target as process
+    d = Path(bundle_root) / "dino"
+    emb, pca = DN.Embedder(model_dir=d, device="cpu", threads=threads), DN.PCA(d / "pca.npz")
+
+    def proc(paths):
+        r = process(paths)
+        try:
+            p = DN.prep_pair(paths[193], paths[211])
+            r.update(pca.row(emb.forward(p)) if quality_ok(p["quality"]) else pca.empty())
+        except Exception:  # noqa: BLE001
+            r.update(pca.empty())
+        return r
+    proc.pca, proc.embedder = pca, emb
+    return proc

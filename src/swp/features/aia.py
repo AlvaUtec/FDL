@@ -169,12 +169,14 @@ def cm_modified(df, ex, t0, avail, offsets_days, kind, max_gap_h=6.0, lat_sigma=
     return out, names
 
 
-def build_features(t0_ns, acfg, data_root, table=None):
+def build_features(t0_ns, acfg, data_root, table=None, extra_tables=None):
     """t0_ns: int64 ns issue times. Returns (X (N, F) float32 with NaN where no image, names, info).
     acfg.ch_lags (default true): per-extractor features at lags_days. acfg.cmt: {offsets_days, omega,
     max_gap_h}: central-meridian timeline per extractor (cm_timeline, Exp X3d-A); cmt.modifiers
     ([lat, absB], lat_sigma): area x hole property at CM passage (cm_modified, Exp X3c).
-    table: an already prepared table (prepare_table) instead of reading data_root (live use)."""
+    table: an already prepared table (prepare_table) instead of reading data_root (live use).
+    extra_tables: {dir: prepared table} for acfg.extra (archive replay); otherwise, with `table`, the extra
+    columns are read from `table` itself (live rows carry them), else from data_root / dir."""
     exs = acfg.get("extractors", ["kmunet", "ca", "chm", "vote"])
     lags = acfg.get("lags_days", [0, 1, 2, 3, 4, 5, 6, 27])
     avail = int(acfg.get("availability_min", 18) * 60 * 10**9)
@@ -224,9 +226,14 @@ def build_features(t0_ns, acfg, data_root, table=None):
     for ext in acfg.get("extra") or []:
         # 9 Nov (DINO): extra per-target tables with the same layout (target_utc, t_obs, quality, error +
         # feature columns starting with `prefix`), aligned at the same lags as the coronal-hole features.
-        # Offline they are read from DATA/<dir>; live (table given) the columns must already be in the table.
+        # Offline they are read from DATA/<dir>; live (table given) the columns are in the table's own rows.
         pre = ext["prefix"]
-        dfe = df if table is not None else load_table(Path(data_root) / ext["dir"], acfg.get("drop_bad_quality", True))
+        if extra_tables and ext["dir"] in extra_tables:
+            dfe = extra_tables[ext["dir"]]
+        elif table is not None:
+            dfe = df
+        else:
+            dfe = load_table(Path(data_root) / ext["dir"], acfg.get("drop_bad_quality", True))
         feats = [c for c in dfe.columns if c.startswith(pre)]
         if not feats:
             continue

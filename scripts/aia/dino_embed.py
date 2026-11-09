@@ -32,51 +32,17 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from swp.aia.image import prep_euv, read_fits  # noqa: E402
+from swp.aia import dino as DN  # noqa: E402  (the same code runs live: swp.live via swp.aia.dino)
 from swp.paths import DATA  # noqa: E402
-
-SIZE, PATCH = 448, 14
-GRID = SIZE // PATCH                          # 32 x 32 patches
-MEAN, STD = np.array([0.485, 0.456, 0.406]), np.array([0.229, 0.224, 0.225])
-
-
-def scale(I):
-    """Relative intensity -> log10 in [-1.5, 1] -> [0, 1]; off-disk / missing 0."""
-    x = np.log10(np.clip(I, 10 ** -1.5, 10.0))
-    x = (x + 1.5) / 2.5
-    return np.where(np.isfinite(x), x, 0.0).astype(np.float32)
 
 
 def prep(item):
-    """(target, paths) -> dict with the 3 x SIZE x SIZE input and the patch masks, or the error."""
+    """(target, paths) -> dict with the 3 x n x n input and the patch masks, or the error."""
     t, paths = item
     try:
-        d193, h193 = read_fits(paths[193])
-        I193, geo, _ = prep_euv(d193, h193)
-        d211, h211 = read_fits(paths[211])
-        if d211.shape != d193.shape:
-            raise ValueError("193/211 shapes differ")
-        I211, _, _ = prep_euv(d211, h211, geo)
-        a, b = scale(I193), scale(I211)
-        img = np.stack([a, b, (a + b) / 2])
-        n = img.shape[1]
-        step = n // GRID                       # patch centres on the original grid (1024 / 32 = 32 px)
-        c = np.arange(GRID) * step + step // 2
-        lat, lon = geo[1][np.ix_(c, c)], geo[2][np.ix_(c, c)]
-        disk = np.isfinite(lat)
-        cm = disk & (np.abs(np.nan_to_num(lon, nan=999)) < 15) & (np.abs(np.nan_to_num(lat, nan=999)) < 30)
-        q = int(h193.get("QUALITY", 0) or 0) | int(h211.get("QUALITY", 0) or 0)     # bit flags
-        return {"target_utc": t, "t_obs": str(h193.get("T_OBS") or ""), "quality": q, "img": img,
-                "disk": disk.ravel(), "cm": cm.ravel(), "error": ""}
+        return {"target_utc": t, **DN.prep_pair(paths[193], paths[211]), "error": ""}
     except Exception as e:  # noqa: BLE001
         return {"target_utc": t, "error": f"{type(e).__name__}: {e}"[:200]}
-
-
-def load_model(name):
-    import torch
-    local = Path(torch.hub.get_dir()) / "facebookresearch_dinov2_main"
-    m = torch.hub.load(str(local), name, source="local") if local.exists() else torch.hub.load("facebookresearch/dinov2", name)
-    return m.eval()
 
 
 def main():
@@ -96,32 +62,14 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     rows, t_start = [], time.time()
     with Pool(a.workers) as pool:                       # forked before torch is imported (no fork after threads)
-        import torch
-        import torch.nn.functional as Fnn
-        torch.set_num_threads(a.threads)
-        dev = "cuda" if torch.cuda.is_available() else "cpu"
-        model = load_model(a.model).to(dev)
-        print(f"[dino] {a.year}: {len(items)} targets, model {a.model} on {dev}, {a.workers} workers", flush=True)
-        mean = torch.tensor(MEAN, dtype=torch.float32).view(1, 3, 1, 1)
-        std = torch.tensor(STD, dtype=torch.float32).view(1, 3, 1, 1)
-        torch.set_grad_enabled(False)
+        emb = DN.Embedder(a.model, threads=a.threads)
+        print(f"[dino] {a.year}: {len(items)} targets, model {a.model} on {emb.dev}, {a.workers} workers", flush=True)
         for k, r in enumerate(pool.imap(prep, items, chunksize=2)):
             if r["error"]:
                 rows.append({"target_utc": r["target_utc"], "t_obs": "", "quality": np.nan, "error": r["error"]})
                 continue
-            x = torch.from_numpy(r["img"])[None]
-            x = Fnn.interpolate(x, size=(SIZE, SIZE), mode="area")
-            x = ((x - mean) / std).to(dev)
-            f = model.forward_features(x)
-            cls = f["x_norm_clstoken"][0].cpu().numpy()
-            pt = f["x_norm_patchtokens"][0].cpu().numpy()          # (GRID * GRID, 384), row-major
-            disk, cm = r["disk"], r["cm"]
-            mean_d = pt[disk].mean(0) if disk.any() else np.full(pt.shape[1], np.nan)
-            mean_c = pt[cm].mean(0) if cm.any() else np.full(pt.shape[1], np.nan)
             row = {"target_utc": r["target_utc"], "t_obs": r["t_obs"], "quality": r["quality"], "error": ""}
-            row.update({f"cls_{i}": float(v) for i, v in enumerate(cls)})
-            row.update({f"mean_{i}": float(v) for i, v in enumerate(mean_d)})
-            row.update({f"cm_{i}": float(v) for i, v in enumerate(mean_c)})
+            row.update(DN.raw_row(emb.forward(r)))
             rows.append(row)
             if (k + 1) % 100 == 0:
                 print(f"[dino] {a.year}: {k + 1}/{len(items)} ({time.time() - t_start:.0f} s)", flush=True)

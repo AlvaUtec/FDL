@@ -65,7 +65,9 @@ def main():
     print(f"replay of {len(t0s)} {a.split} issue times, ACE rule '{a.ace_rule}', bundle {a.bundle}", flush=True)
     t = time.time()
     archive = {"frame": load_frame(cA["data"]),
-               "table": AIA.load_table(DATA / cB["aia"].get("dir", "ch_features"), cB["aia"].get("drop_bad_quality", True))}
+               "table": AIA.load_table(DATA / cB["aia"].get("dir", "ch_features"), cB["aia"].get("drop_bad_quality", True)),
+               "extra": {e["dir"]: AIA.load_table(DATA / e["dir"], cB["aia"].get("drop_bad_quality", True))
+                         for e in cB["aia"].get("extra") or []}}       # 9 Nov: DINO table of the image run
     print(f"archive loaded in {time.time() - t:.0f} s", flush=True)
     out = []
     with tempfile.TemporaryDirectory() as work:

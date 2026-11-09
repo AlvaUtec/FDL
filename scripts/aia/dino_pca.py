@@ -37,7 +37,12 @@ def main():
         raise SystemExit(f"no embeddings in {a.raw} (run dino_embed.py)")
     df = pd.concat([pd.read_parquet(f) for f in files], ignore_index=True)
     df = df[(df.error.fillna("") == "") & df.t_obs.notna() & (df.t_obs.astype(str) != "")].copy()
-    t = pd.to_datetime(df.t_obs, utc=True)
+    # T_OBS comes in mixed spellings ("...05.843" and "...05.84Z"): parse as UTC, write back one format
+    t = pd.to_datetime(df.t_obs.astype(str).str.strip().str.rstrip("Z"), format="ISO8601", utc=True, errors="coerce")
+    if t.isna().any():
+        print(f"  dropped {int(t.isna().sum())} targets with an unreadable T_OBS, e.g. {df.t_obs[t.isna()].iloc[0]!r}")
+    df, t = df[t.notna()].copy(), t[t.notna()]
+    df["t_obs"] = t.dt.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
     tr = (t >= pd.Timestamp(a.train_start, tz="UTC")) & (t <= pd.Timestamp(a.train_end + " 23:59", tz="UTC"))
     tr &= pd.to_numeric(df.quality, errors="coerce").fillna(0).to_numpy() == 0
     print(f"{len(df)} embedded targets ({df.target_utc.min()} -> {df.target_utc.max()}); PCA fitted on {int(tr.sum())} "

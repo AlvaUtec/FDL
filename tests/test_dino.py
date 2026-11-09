@@ -40,7 +40,7 @@ def test_pca_table(tmp_path, monkeypatch):
     import dino_pca as DP
     rng = np.random.default_rng(0)
     t = pd.date_range("2022-01-01 00:40", "2024-12-31", freq="12h", tz="UTC")
-    raw = pd.DataFrame({"target_utc": t.strftime("%Y-%m-%dT%H:%M:%S"), "t_obs": t.astype(str), "quality": 0, "error": ""})
+    raw = pd.DataFrame({"target_utc": t.strftime("%Y-%m-%dT%H:%M:%S"), "t_obs": [x.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + ("Z" if i % 2 else "") for i, x in enumerate(t)], "quality": 0, "error": ""})
     z = rng.normal(size=(len(t), 2))
     for kind in DP.KINDS:
         V = z @ rng.normal(size=(2, 16)) + 0.01 * rng.normal(size=(len(t), 16))

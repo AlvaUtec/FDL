@@ -189,3 +189,50 @@ def test_frame_for_run_omni_column():
     assert "src_omni" in o and (o["src_omni"] == 0).all()
     assert "src_omni" not in frame_for_run(o, {"data": {"source": "ace_rtsw"}})
     assert frame_for_run(fr, {"data": {"source": "ace_rtsw"}}) is fr
+
+
+def _json(rows, key="speed"):
+    return json.dumps([{"time_tag": f"{t:%Y-%m-%dT%H:%M:%S}", "dsflag": 0, "dens": 5.0, key: v,
+                        "temperature": 1.0e5} for t, v in rows]).encode()
+
+
+def test_swpc_json_fills_a_failed_month_only(tmp_path):
+    """10 Nov: the current monthly file fails -> its hours come from the SWPC JSON with the row rule;
+    months that downloaded are not touched; sohoftp fully down -> older months are not tried."""
+    hours = pd.date_range(T0 - pd.Timedelta(hours=30), T0 - pd.Timedelta(hours=1), freq="1h")
+    oct_h = pd.date_range("2026-10-31T00:00Z", "2026-10-31T23:00Z", freq="1h")
+    calls = []
+    def get(url):
+        calls.append(url)
+        if "json/ace/swepam" in url:
+            return _json([(t, 500.0) for t in list(oct_h) + list(hours)])
+        if "202610" in url and "swepam" in url:
+            return _swepam("202610", [(t, 400.0) for t in oct_h])
+        raise RuntimeError("404")
+    fr, rep = ACE.live_frame(T0, tmp_path / "a", pub_delay_min=77, get=get)
+    assert fr.at[T0 - pd.Timedelta(hours=2), "V"] == 500.0                 # from the JSON (Nov failed)
+    assert np.isnan(fr.at[T0 - pd.Timedelta(hours=1), "V"])                # row rule: not public at t0
+    assert fr.at[pd.Timestamp("2026-10-31T12:00Z"), "V"] == 400.0          # Oct file kept, JSON not used
+    assert rep["gap_h"] == 1 and rep["last_row_published"] == str(T0 - pd.Timedelta(hours=2))
+    assert [j["product"] for j in rep["swpc_json"] if j["ok"]] == ["swepam"]
+    # sohoftp down: only the 4 newest files are tried, then the JSON
+    calls.clear()
+    def down(url):
+        calls.append(url)
+        if "json/ace/swepam" in url:
+            return _json([(t, 500.0) for t in hours])
+        raise RuntimeError("timeout")
+    fr2, rep2 = ACE.live_frame(T0, tmp_path / "b", pub_delay_min=77, get=down)
+    assert sum("sohoftp" in u for u in calls) == ACE.SOHO_DOWN_AFTER
+    assert rep2["gap_h"] == 1 and len(rep2["files"]) == 2 * ACE.HIST_MONTHS
+
+
+def test_swpc_json_table_matches_file_rounding():
+    raw = json.dumps([{"time_tag": "2026-11-10T19:00:00", "dsflag": 0, "dens": 1.2769, "speed": 629.6312,
+                       "temperature": 103871.2},
+                      {"time_tag": "2026-11-10T20:00:00", "dsflag": 6, "dens": 1.0, "speed": 600.0,
+                       "temperature": 1e5}]).encode()
+    df = ACE.swpc_json_table(raw, "swepam", status_max=0)
+    assert df.iloc[0]["Vp"] == 629.6 and df.iloc[0]["Np"] == 1.3 and df.iloc[0]["Tp"] == 1.04e5
+    assert np.isnan(df.iloc[1]["Vp"])                                       # status 6 > status_max 0
+    assert ACE.swpc_json_table(raw, "swepam", status_max=8).iloc[1]["Vp"] == 600.0

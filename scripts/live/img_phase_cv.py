@@ -14,6 +14,9 @@ Both systems use identical rows (aligned on t0) and identical folds, so the comp
 Scoring: out-of-fold predictions at the Benchlab cadence (issue_hours_utc), 90-day blocks,
 swp.eval.paired (DINO vs kmunet, and each vs persistence), per fold, per phase group and pooled.
 
+--grid-test: instead of kmunet vs DINO, compares ONE config (configs[0]) with its own alpha grid
+vs the grid extended upward (--extra-alphas), same folds and rows (is the Ridge under-regularized?).
+
 --check first refits each config with its ORIGINAL splits and compares with the saved
 models/ridge/model.joblib on the test rows (recipe sanity check; expect max |diff| ~1e-3 km/s).
 
@@ -54,6 +57,8 @@ ap.add_argument("--end", default="2025-03-31")
 ap.add_argument("--fold-years", type=int, default=2)
 ap.add_argument("--buffer-days", type=int, default=30)
 ap.add_argument("--check", action="store_true")
+ap.add_argument("--grid-test", action="store_true")
+ap.add_argument("--extra-alphas", type=float, nargs="+", default=[3e5, 1e6, 3e6, 1e7])
 ap.add_argument("--out", default=str(RESULTS / "img_phase_cv"))
 a = ap.parse_args()
 n_jobs = int(os.environ.get("SLURM_CPUS_PER_TASK", os.cpu_count()))
@@ -62,11 +67,24 @@ out.mkdir(parents=True, exist_ok=True)
 
 # ---------------------------------------------------------------- load + align on t0
 runs = []
-for name, path in zip(a.names, a.configs):
-    cfg = load_cfg(path)
+if a.grid_test:
+    cfg = load_cfg(a.configs[0])
     ds, meta, wfn = load_all(cfg)
-    runs.append({"name": name, "cfg": cfg, "ds": ds, "meta": meta, "wfn": wfn})
-    print(f"{name}: N={len(ds['t0'])} F={ds['X_tab'].shape[1]} ({cfg['run_name']})", flush=True)
+    base_grid = list(cfg["models"]["ridge"]["alphas"])
+    a.names = ["grid", "grid_ext"]
+    for name, grid in zip(a.names, [base_grid, sorted(set(base_grid) | set(a.extra_alphas))]):
+        runs.append({"name": name, "cfg": cfg, "ds": ds, "meta": meta, "wfn": wfn, "alphas": grid})
+        print(f"{name}: alphas {grid} ({cfg['run_name']})", flush=True)
+    out = out.parent / (out.name + "_grid_" + cfg["run_name"])
+    out.mkdir(parents=True, exist_ok=True)
+else:
+    for name, path in zip(a.names, a.configs):
+        cfg = load_cfg(path)
+        ds, meta, wfn = load_all(cfg)
+        runs.append({"name": name, "cfg": cfg, "ds": ds, "meta": meta, "wfn": wfn,
+                     "alphas": cfg["models"]["ridge"]["alphas"]})
+for r in runs:
+    print(f"{r['name']}: N={len(r['ds']['t0'])} F={r['ds']['X_tab'].shape[1]} ({r['cfg']['run_name']})", flush=True)
 
 t_common = np.intersect1d(runs[0]["ds"]["t0"], runs[1]["ds"]["t0"])
 for r in runs:
@@ -86,14 +104,14 @@ print(f"aligned rows: {len(T)}  ({T[0]} -> {T[-1]})", flush=True)
 
 
 def fit(r, tr, va):
-    m = RidgeForecaster(r["cfg"]["models"]["ridge"]["alphas"], n_jobs=n_jobs)
+    m = RidgeForecaster(r["alphas"], n_jobs=n_jobs)
     w = lambda i: weights_for(Y0[i], r["cfg"], r["wfn"])  # noqa: E731
     return m.fit(r["X"][tr], Y0[tr], b0[tr], w(tr), r["X"][va], Y0[va], b0[va], w(va))
 
 
 # ---------------------------------------------------------------- recipe check
 if a.check:
-    for r in runs:
+    for r in (runs[:1] if a.grid_test else runs):
         ds = r["ds"]
         tr, va, te = (split_idx(ds, s) for s in ("train", "val", "test"))
         X, Y, base = ds["X_tab"], ds["Y"], ds["base"]

@@ -41,9 +41,10 @@ COPY rules.json fallback.py /app/
 ENV SWP_BUNDLE=/app/bundle SWP_KMUNET=/app/bundle/unet/unet.pt
 
 # Fail the build early if an import or a bundle file is missing.
-RUN python -c "import swp.live.forecast, swp.live.images, swp.live.models, swp.aia.unet, sklearn, xgboost, torch, astropy.io.fits; print('imports ok: torch', torch.__version__, 'xgboost', xgboost.__version__)" \
+RUN python -c "import swp.live.forecast, swp.live.images, swp.live.models, swp.aia.unet, swp.aia.dino, sklearn, xgboost, torch, astropy.io.fits; print('imports ok: torch', torch.__version__, 'xgboost', xgboost.__version__)" \
     && test -f /app/bundle/candidate.json && test -f /app/bundle/manifest.json && test -f /app/bundle/unet/unet.pt \
-    && python -c "import json; json.load(open('/app/rules.json'))"
+    && python -c "import json; json.load(open('/app/rules.json'))" \
+    && { test ! -d /app/bundle/dino || python -c "from swp.aia.dino import Embedder; Embedder(model_dir='/app/bundle/dino', device='cpu'); print('dino ok: ViT weights load from the bundle')"; }
 # ================= EDIT ABOVE =================================
 
 COPY run.sh /app/run.sh

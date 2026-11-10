@@ -25,6 +25,11 @@ Source code: https://github.com/AlvaUtec/FDL (package `src/swp`; this ZIP ships 
 Total download: tens of MB per run. Other declared domains are fallbacks for provider changes.
 
 ## Model (bundle `candidate_v5avg_r25`; `/app/bundle/manifest.json` lists md5 + versions)
+The bundle installed in this image is the one named in `bundle_src/source.json` (its `set` is in
+`/app/bundle/candidate.json`); the description below is `s8avg_r25`. Prepared variants with the same structure:
+`s8avg` (image Ridge and regime trained 2010-06 → 2016), `s8avg_r26` (trained to 2024-06) and `s8avg_r25_dino`
+(adds 24 features per image from a frozen DINOv2 ViT-S/14 on AIA 193/211: CLS, disk mean and central-meridian
+mean, PCA 3 × 8; the ViT code and weights are inside the bundle, no network).
 1. Two in-situ ensembles, each the mean of Ridge, 72 XGBoost models (one per lead) and a 1-D CNN over the
    last 168 h (5 seeds), on 291+ ACE features (speed, density, temperature, Bt, Bz, 27/54-day recurrence,
    compression features), trained with weights from the official TIMSE (thresholds = unique observed speeds):

@@ -121,7 +121,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--systems", default="cand,omni,v4h,v4oh,lag7,lag13")
     ap.add_argument("--gaps", default="0,1,2,6,12,24")
-    ap.add_argument("--split", default="test", choices=["val", "test"])
+    ap.add_argument("--split", default="test", choices=["val", "test", "holdout"])   # holdout = 2025-07 -> (s8 runs)
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--n-boot", type=int, default=5000)
     ap.add_argument("--out", default=str(RESULTS / "x7"))

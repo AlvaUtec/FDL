@@ -2,8 +2,10 @@
 """Phase C (18 Nov, claude/metrica_oficial_fdl.md section 7): apply the rules fixed before running and say which
 bundle, if any, replaces the adopted mixed-loss one (candidate_v5avg_r26_mix). Reads only what the checks wrote:
 
-  image part  $SWP_RESULTS/phase_c/c2_decision.json (phase_c_check.py, rule C2). Order fixed before running: the DINO
-              variant (C2) first; only if it does not pass, the variants of C4.3 (r25, then 2010-2016), same rule.
+  image part  $SWP_RESULTS/phase_c/c2_decision.json and, if the second chain ran, c2b_decision.json (phase_c_check.py,
+              rule C2). Order fixed before any number was seen: DINO trained to 2024-06 like the mix (mix_dino26, second
+              chain) first; then the DINO variant of C2 (r25); only if no DINO variant passes, those of C4.3 (r25, then
+              2010-2016). Same rule for all.
   gap system  $SWP_RESULTS/x7_s8_official_lag7/x7b_summary.csv (x7b_gaps.py --metric official --pairs
               lag7_s8_mix:lag7_s8). RULE C3: lag7_s8_mix replaces lag7_s8 only if, on test, leads 1-72, official
               score, with a 6 h gap AND with a 12 h gap: mean change per 90-day block < 0 and >= 60 % of blocks
@@ -29,7 +31,10 @@ sys.path.insert(0, str(ROOT / "src"))
 from swp.paths import RESULTS  # noqa: E402
 
 BASE = "candidate_v5avg_r26_mix"
-IMG_ORDER = (("mix_dino", "r25_dino", "dino"), ("mix_r25", "r25", "r25"), ("mix_r16", "r16", "r16"))   # variant, set tag, label
+# variant, set tag, label. Order fixed before any number was seen: DINO with the training period of the mix (r26) first,
+# then the DINO run of C2 (r25), then the variants of C4.3
+IMG_ORDER = (("mix_dino26", "r26_dino", "dino26"), ("mix_dino", "r25_dino", "dino"), ("mix_r25", "r25", "r25"),
+             ("mix_r16", "r16", "r16"))
 GAPS = (6, 12)
 
 
@@ -78,11 +83,12 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     # ---- image part (C2, then C4.3)
     variants = {}
-    f = out / "c2_decision.json"
-    try:
-        variants = json.load(open(f))["variants"]
-    except (OSError, ValueError, KeyError) as e:
-        print(f"image part: no usable {f} ({type(e).__name__}: {e}) -> nothing passes rule C2")
+    for f in (out / "c2_decision.json", out / "c2b_decision.json"):       # first chain; second chain (mix_dino26), if run
+        try:
+            variants.update(json.load(open(f))["variants"])
+        except (OSError, ValueError, KeyError) as e:
+            if f.name == "c2_decision.json":
+                print(f"image part: no usable {f} ({type(e).__name__}: {e})")
     for name, _, _ in IMG_ORDER:
         v = variants.get(name)
         if v is None or v.get("missing"):

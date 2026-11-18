@@ -200,3 +200,57 @@ def test_recurrence_is_the_speed_27_days_before_each_target_hour():
     assert R.shape == (2, 72)
     assert R[0, 0] == 24 * 40 + 1 - 24 * 27 and R[0, 71] == 24 * 40 + 72 - 24 * 27
     assert np.isnan(R[1]).all()                                                  # before the start of the series
+
+
+# ---------------------------------------------------------------- second chain: DINO with the r26 training period, extras
+def test_dino26_goes_first_and_has_its_bundle_set():
+    V = {"mix_dino26": {"pass": True}, "mix_dino": {"pass": True}, "mix_r25": {"pass": True}}
+    img = DEC.choose_image(V)
+    assert img[0] == "mix_dino26"
+    assert DEC.plan(img, False) == ("s8avg_r26_dino_mix", "candidate_v5avg_r26_mix_dino26")
+    assert DEC.plan(img, True) == ("s8avg_r26_dino_mix_lag7", "candidate_v5avg_r26_mix_dino26_lag7")
+    V["mix_dino26"] = {"pass": False}
+    assert DEC.choose_image(V)[0] == "mix_dino"                                   # then the DINO run of C2
+    s = EB.build_systems("s8avg_r26_dino_mix", False, WA, WB)
+    assert all(m["image_ridge"] == "x3h_kmunet_dino_s8_r26_mix" == m["regime"] for m in s["cand"]["members"])
+    assert [m["ensemble"] for m in s["cand"]["members"]] == ["v4h_s8_mix", "v4oh_s8_mix"]
+
+
+def test_dino26_config_is_the_r26_mix_run_plus_the_dino_table():
+    from swp.runs import load_cfg
+    tuned = ROOT / "configs" / "tuned" / "v1_mse_best.yaml"
+    tuned.parent.mkdir(exist_ok=True)
+    made = not tuned.exists()
+    if made:
+        tuned.write_text("models: {}\n")
+    try:
+        a = load_cfg(ROOT / "configs" / "trained_x3h_kmunet_dino_s8_r26_mix.yaml")
+        b = load_cfg(ROOT / "configs" / "trained_x3h_kmunet_s8_r26_mix.yaml")
+        d = load_cfg(ROOT / "configs" / "trained_x3h_kmunet_dino_s8_r25_mix.yaml")
+        assert {k for k in set(a) | set(b) if a.get(k) != b.get(k)} == {"run_name", "aia"}
+        assert {k: v for k, v in a["aia"].items() if k != "extra"} == b["aia"] and a["aia"] == d["aia"]
+        assert a["splits"] == b["splits"] and a["loss_weighting"] == "mix" and a["loss_mix"] == 0.5
+    finally:
+        if made:
+            tuned.unlink()
+
+
+def test_extra_rule_and_helpers():
+    pytest.importorskip("xgboost")
+    PX = _load("phase_c_extra")
+    W = PX.simplex(4, 0.1)
+    assert len(W) == 286 and all(abs(w.sum() - 1) < 1e-9 for w in W)
+    mix = np.full((2, 72), 500.0)
+    rec = np.full((2, 72), 300.0)
+    rec[0, :10] = np.nan
+    y = PX.with_rec(mix, rec, [0.1, 0.2, 0.0])
+    assert (y[0, :10] == 500).all() and np.allclose(y[1, :24], 480) and np.allclose(y[:, 24:48], 460) and (y[:, 48:] == 500).all()
+    cols = ("period", "target", "weight", "cand", "ref", "mean_%", "hi_%", "frac_better")
+    good = [("val", "y8", "timse", "rec", "mix", -0.8, -0.2, 0.7), ("test", "y8", "timse", "rec", "mix", -0.5, 0.2, 0.5),
+            ("recent", "y8", "timse", "rec", "mix", -1.2, 0.5, 0.5), ("recent", "y0", "timse", "rec", "mix", 0.0, 0.5, 0.5)]
+    K = pd.DataFrame([dict(zip(cols, r)) for r in good])
+    assert PX.live_rule(K, "rec") == (True, True, True, True)
+    small = list(good)
+    small[2] = ("recent", "y8", "timse", "rec", "mix", -0.9, 0.5, 0.5)            # less than 1 % on 2025-07 ->
+    assert PX.live_rule(pd.DataFrame([dict(zip(cols, r)) for r in small]), "rec") == (True, True, False, True)
+    assert PX.live_rule(K, "stack") == (False, False, False, False)               # no rows: never passes

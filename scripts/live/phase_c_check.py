@@ -14,6 +14,8 @@ files the bundle was exported with and never refitted here.
         mix_dino  x3h_kmunet_dino_s8_r25_mix   DINO features, trained to 2023-06          (C2)
         mix_r25   x3h_kmunet_s8_r25_mix        no DINO, trained to 2023-06                (C4.3)
         mix_r16   x3h_kmunet_s8_mix            trained 2010-2016                          (C4.3)
+        mix_dino26  x3h_kmunet_dino_s8_r26_mix DINO features, trained to 2024-06 as the mix: only DINO changes
+                    (added 18 Nov 17:30 before any C2 number was seen; second chain: --variants mix_dino26 --tag c2b)
       each against mix (x3h_kmunet_s8_r26_mix) on 2025-07 ->. RULE C2 (fixed in section 7 before running; C4.3 uses
       the same rule): the variant replaces the mix only if on 2025-07 ->, y8, TIMSE weight: mean change per 90-day
       block < 0, bootstrap 95 % CI upper bound < 0 and >= 4/6 blocks better; and not worse than +0.2 % with y0
@@ -55,7 +57,10 @@ H = 72
 SUF = "mix"
 ENS_M = tuple(f"{e}_{SUF}" for e in MC.ENS)                    # v4h_s8_mix, v4oh_s8_mix
 IMG_VAL_M, IMG_LIVE_M = f"{MC.IMG_VAL}_{SUF}", f"{MC.IMG_LIVE}_{SUF}"
-VARIANTS = {"mix_dino": "x3h_kmunet_dino_s8_r25_mix", "mix_r25": "x3h_kmunet_s8_r25_mix", "mix_r16": IMG_VAL_M}
+VARIANTS = {"mix_dino": "x3h_kmunet_dino_s8_r25_mix", "mix_r25": "x3h_kmunet_s8_r25_mix", "mix_r16": IMG_VAL_M,
+            "mix_dino26": "x3h_kmunet_dino_s8_r26_mix"}
+DEFAULT_VARIANTS = "mix_dino,mix_r25,mix_r16"                 # the first chain (submit_phase_c.sh)
+CONTEXT = {"mix_dino": "mix_r25", "mix_dino26": "mix_dino"}   # extra informative pair: variant vs this one, if available
 LABEL = {"val": "validation 2017-04 -> 2020 (image Ridge 2010-2016)",
          "test": "test 2021-04 -> 2025-03 (image Ridge 2010-2016, clean)",
          "test_insample": "test 2021-04 -> 2025-03, IN-SAMPLE for the r25 / r26 image Ridges (informative only)",
@@ -193,7 +198,8 @@ def rule_c2(K, cand, ref="mix", period="recent"):
     return bool(ok1), bool(ok2)
 
 
-def c2(S, out):
+def c2(S, out, variants=None, tag="c2"):
+    variants = variants or DEFAULT_VARIANTS.split(",")
     print("\n" + "=" * 30 + " C2 / C4.3: image part of the mix (rule C2) " + "=" * 30)
     Tv = S["per"]["val"]
     Yv = S["Ys"]["y8"].reindex(Tv).to_numpy()
@@ -203,14 +209,21 @@ def c2(S, out):
     for period, key in (("recent", "recent"), ("test_insample", "test")):
         T = S["per"][key]
         P = {"cur": MC.avg(MC.ENS, MC.IMG_LIVE, T, S["Wcur"]), "mix": MC.avg(ENS_M, IMG_LIVE_M, T, S["Wmix"])}
-        for name, img in VARIANTS.items():
+        for name in variants:
+            img = VARIANTS[name]
             try:
                 P[name] = MC.avg(ENS_M, img, T, S["Wmix"])
                 have[name] = img
             except (FileNotFoundError, OSError) as e:
                 if period == "recent":
                     print(f"  {name} ({img}): SKIPPED ({type(e).__name__}: {e})")
-        names = [n for n in VARIANTS if n in P]
+        ctx = {}
+        for c in {CONTEXT[n] for n in variants if n in P and n in CONTEXT}:
+            try:
+                ctx[c] = P[c] if c in P else MC.avg(ENS_M, VARIANTS[c], T, S["Wmix"])
+            except (FileNotFoundError, OSError):
+                pass
+        names = [n for n in variants if n in P]
         y8 = S["Ys"]["y8"].reindex(T).to_numpy()
         print(f"  {period}: y8 pairs scored: cur + mix {n_pairs({'cur': P['cur'], 'mix': P['mix']}, y8)}; "
               + "; ".join(f"with {n} {n_pairs({'cur': P['cur'], 'mix': P['mix'], n: P[n]}, y8)}" for n in names)
@@ -219,11 +232,11 @@ def c2(S, out):
         for name in names:
             Q = {"cur": P["cur"], "mix": P["mix"], name: P[name], f"{name}+calib": BL.calibrate(P[name], calib)}
             pairs = [(name, "mix"), (name, "cur"), (f"{name}+calib", name)]
-            if name == "mix_dino" and "mix_r25" in P:
-                Q["mix_r25"] = P["mix_r25"]
-                pairs.append(("mix_dino", "mix_r25"))
+            if CONTEXT.get(name) in ctx:
+                Q[CONTEXT[name]] = ctx[CONTEXT[name]]
+                pairs.append((name, CONTEXT[name]))
             score(period, Q, S["Ys"], T, pairs, rows, blocks, checks, {"table": name})
-    C, K = save(out, "c2", rows, blocks, checks)
+    C, K = save(out, tag, rows, blocks, checks)
     dec = {"rule": "2025-07 ->, y8, timse: mean < 0, CI upper < 0, >= 4/6 blocks; mean <= +0.2 % with y0, v, v2",
            "calib_fitted_on_mix": calib, "variants": {}}
     for name, img in have.items():
@@ -249,10 +262,10 @@ def c2(S, out):
         print(f"RULE C2, {name} vs mix: (main) 2025-07 -> y8 {r['mean_%']:+.2f} % [{r['lo_%']:+.2f}, {r['hi_%']:+.2f}] "
               f"{r['better']} {P_(m1)} | (robust) y0 / v / v2 {P_(m2)}  ->  "
               f"{name + ' PASSES rule C2' if m1 and m2 else name + ' does NOT replace the mix'}")
-    for name in VARIANTS:
+    for name in variants:
         if name not in have:
             dec["variants"][name] = {"image": VARIANTS[name], "pass": False, "missing": True}
-    json.dump(dec, open(out / "c2_decision.json", "w"), indent=1)
+    json.dump(dec, open(out / f"{tag}_decision.json", "w"), indent=1)
     print("\nsummary rule C2:", {k: ("missing" if v.get("missing") else ("PASS" if v["pass"] else "fail"))
                                  for k, v in dec["variants"].items()})
     print("(the calibration rows are informative: route A's rule needs a clean test, which these variants do not have)")
@@ -326,6 +339,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--only", default="c1,c2,c4")
     ap.add_argument("--out", default=str(RESULTS / "phase_c"))
+    ap.add_argument("--variants", default=DEFAULT_VARIANTS, help=f"c2: image variants to score, of {sorted(VARIANTS)}")
+    ap.add_argument("--tag", default="c2", help="c2: prefix of its output files (c2b for the second chain)")
     a = ap.parse_args()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -333,7 +348,7 @@ def main():
     pd.set_option("display.max_rows", 500)
     S = setup()
     todo = [x for x in a.only.split(",") if x]
-    for name, fn in (("c1", c1), ("c2", c2), ("c4", c4)):
+    for name, fn in (("c1", c1), ("c2", lambda S_, o: c2(S_, o, [v for v in a.variants.split(",") if v], a.tag)), ("c4", c4)):
         if name in todo:
             fn(S, out)
     print("\n->", out)

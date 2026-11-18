@@ -32,7 +32,7 @@ not retrained, only its weights change); --calib writes the linear calibration o
     python scripts/live/export_bundle.py --set s8avg_r26_mix --weights $SWP_RESULTS/x7_s8_official/x7b_weights.json \
         --weights2 $SWP_RESULTS/omni_s8_official/weights.json --out $SWP_RESULTS/bundle/candidate_v5avg_r26_mix
 Phase C (18 Nov, only what passes its rule; scripts/live/phase_c_decide.py prints the exact command): sets
-s8avg_<tag>_mix[_lag7], tag = r26 (as adopted) | r25_dino (C2: DINO image Ridge, adds dino/) | r25 | r16;
+s8avg_<tag>_mix[_lag7], tag = r26 (as adopted) | r26_dino / r25_dino (DINO image Ridge, adds dino/) | r25 | r16;
 _lag7 = the gap system retrained with the mixed loss (C3), weights under lag7_s8_mix.
 """
 import argparse
@@ -93,7 +93,7 @@ def mix_sets(suf, img=None, tag="r26", lag7=False):
 
 # phase C (18 Nov): image part of the mixed-loss average: tag -> image run (None = the adopted r26 one)
 MIX_IMG = {"r26": None, "r25_dino": "x3h_kmunet_dino_s8_r25_mix", "r25": "x3h_kmunet_s8_r25_mix",
-           "r16": "x3h_kmunet_s8_mix"}
+           "r16": "x3h_kmunet_s8_mix", "r26_dino": "x3h_kmunet_dino_s8_r26_mix"}
 
 SETS = {"s0": {}, "s8": {"rules": S8R, "runs": S8_RUNS, "weights_key": "{}_s8"},
         # option B (6 Nov): the s8 candidate with the OMNI in-situ ensemble; weights from omni_s8_check.py

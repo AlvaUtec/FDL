@@ -48,9 +48,10 @@ PBINS = [0.0, 0.1, 0.3, 1.01]
 GRID = np.round(np.arange(0, 1.01, 0.1), 1)
 
 
-def fit_gate(A, B, p, Y, T):
-    """Weight of A per (lead band, p bin) minimising the validation TIMSE_90d of the band; coordinate descent
-    over the p bins (2 passes), starting from 0.5. Returns a (3 bands, 3 bins) array."""
+def fit_gate(A, B, p, Y, T, metric="timse"):
+    """Weight of A per (lead band, p bin) minimising the validation TIMSE_90d of the band (metric="official":
+    the Benchlab score per 90-day block, 18 Nov); coordinate descent over the p bins (2 passes), starting from
+    0.5. Returns a (3 bands, 3 bins) array."""
     W = np.full((len(BL.BANDS), len(PBINS) - 1), 0.5)
     for i, (lo, hi) in enumerate(BL.BANDS):
         s = slice(lo - 1, hi)
@@ -62,7 +63,7 @@ def fit_gate(A, B, p, Y, T):
                     w = W[i][bins]
                     w = np.where(bins == j, a, w)
                     cand[f"{a:.1f}"] = w * A[:, s] + (1 - w) * B[:, s]
-                W[i, j] = float(BL.timse90(Y[:, s], cand, T).idxmin())
+                W[i, j] = float(BL.score90(Y[:, s], cand, T, metric).idxmin())
     return W
 
 

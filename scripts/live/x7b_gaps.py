@@ -24,6 +24,9 @@ hours (test, validation, holdout period), from the hourly frame.
     # the mixed-loss candidate and the (not retrained) gap systems; --gaps 0 is enough for the weights
     python scripts/live/x7b_gaps.py --systems cand_s8_mix,lag7_s8,lag13_s8 --ref-run v4h_s8 \
         --ref-system cand_s8_mix --metric official --gaps 0,6,12 --out $SWP_RESULTS/x7_s8_official
+    # phase C (18 Nov, C3): lag7 retrained with the mixed loss against the deployed lag7_s8, both with official weights
+    python scripts/live/x7b_gaps.py --systems cand_s8_mix,lag7_s8,lag7_s8_mix --ref-run v4h_s8 --ref-system cand_s8_mix \
+        --metric official --gaps 6,12,24 --pairs lag7_s8_mix:lag7_s8 --out $SWP_RESULTS/x7_s8_official_lag7
 Output: $SWP_RESULTS/x7/x7b_summary.csv, x7b_timse.csv, gap_frequency.csv, x7b_weights.json (w / lambda chosen
 on validation per system, read by export_bundle.py --weights); rows appended to comparisons.csv (TIMSE runs only).
 """
@@ -67,6 +70,8 @@ SYSTEMS = {
     # the 2010-2016 one (as cand_s8), so validation 2017-2020 is clean for choosing w / lambda
     "cand_s8_mix": {"a": "v4h_s8_mix", "b": "x3h_kmunet_s8_mix", "regime": "x3h_kmunet_s8_mix"},
     "cand_s8_mix25": {"a": "v4h_s8_mix25", "b": "x3h_kmunet_s8_mix25", "regime": "x3h_kmunet_s8_mix25"},
+    # phase C (18 Nov, C3): the gap system lag7 retrained with the mixed loss
+    "lag7_s8_mix": {"a": "v4h_lag7_s8_mix", "b": "x3h_kmunet_lag7_s8_mix", "regime": "x3h_kmunet_lag7_s8_mix"},
 }
 
 
@@ -87,6 +92,31 @@ def gap_frequency(frame, t0, label):
     return row
 
 
+def compare(P, Y, t0, ref_system, extra_pairs=(), col="TIMSE", n_boot=5000, split="test"):
+    """P: {(system, gap_h): (N, H) forecasts}. Mean TIMSE / SCORE per system and gap, and the paired rows: every
+    system vs `ref_system` with the same gap (and vs the intact one), plus `extra_pairs` = [(cand, ref), ...] at the
+    same gap. Returns (rows for x7b_summary.csv, rows for x7b_timse.csv)."""
+    rows, tim = [], []
+    names = {k: f"{k[0]}@{k[1]}h" for k in P}
+    for leads in ("1-72", "1-24"):
+        lo, hi = map(int, leads.split("-"))
+        sl = slice(lo - 1, hi)
+        tab = block_table(Y[:, sl], {names[k]: x[:, sl] for k, x in P.items()}, t0)
+        means = tab.groupby("model")[["TIMSE", "SCORE"]].mean()
+        for k in P:
+            tim.append({"leads": leads, "system": k[0], "gap_h": k[1], "TIMSE_90d": float(means.at[names[k], "TIMSE"]),
+                        "SCORE_90d": float(means.at[names[k], "SCORE"])})
+        for (s, g) in P:
+            refs = [(ref_system, g)] + ([(ref_system, 0)] if g else [])
+            refs += [(r, g) for c, r in extra_pairs if c == s]
+            for r in refs:
+                if r in P and r != (s, g):
+                    res = paired(tab, names[(s, g)], names[r], metric=col, n_boot=n_boot)
+                    rows.append({"compared_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"),
+                                 "split": split, "block_days": 90, "leads": leads, **res, "verdict": verdict(res)})
+    return rows, tim
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--systems", default="cand,omni,v4h,v4oh,lag7,lag13")
@@ -100,6 +130,8 @@ def main():
     ap.add_argument("--metric", default="timse", choices=sorted(BL.METRICS),
                     help="metric that chooses w / lambda on validation and scores the table: timse (TIMSE_90d) or "
                          "official (Benchlab score per 90-day block, 18 Nov)")
+    ap.add_argument("--pairs", default="", help="extra paired rows at the same gap, 'cand:ref,cand2:ref2' "
+                                                "(besides every system vs --ref-system)")
     a = ap.parse_args()
     t_start = time.time()
     out = Path(a.out)
@@ -220,23 +252,8 @@ def main():
         except (FileNotFoundError, AssertionError, KeyError) as e:
             print(f"{s}: SKIPPED ({type(e).__name__}: {e})", flush=True)
 
-    rows, tim = [], []
-    names = {k: f"{k[0]}@{k[1]}h" for k in P}
-    for leads in ("1-72", "1-24"):
-        lo, hi = map(int, leads.split("-"))
-        sl = slice(lo - 1, hi)
-        tab = block_table(Y[:, sl], {names[k]: x[:, sl] for k, x in P.items()}, t0)
-        means = tab.groupby("model")[["TIMSE", "SCORE"]].mean()
-        for k in P:
-            tim.append({"leads": leads, "system": k[0], "gap_h": k[1], "TIMSE_90d": float(means.at[names[k], "TIMSE"]),
-                        "SCORE_90d": float(means.at[names[k], "SCORE"])})
-        for (s, g) in P:
-            refs = [(a.ref_system, g)] + ([(a.ref_system, 0)] if g else [])
-            for r in refs:
-                if r in P and r != (s, g):
-                    res = paired(tab, names[(s, g)], names[r], metric=col, n_boot=a.n_boot)
-                    rows.append({"compared_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"),
-                                 "split": a.split, "block_days": 90, "leads": leads, **res, "verdict": verdict(res)})
+    extra_pairs = [tuple(x.split(":")) for x in a.pairs.split(",") if x]
+    rows, tim = compare(P, Y, t0, a.ref_system, extra_pairs, col, a.n_boot, a.split)
     import json
     (out / "x7b_weights.json").write_text(json.dumps(W, indent=1))
     df, T = pd.DataFrame(rows), pd.DataFrame(tim)

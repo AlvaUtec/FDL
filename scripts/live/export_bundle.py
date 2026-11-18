@@ -31,6 +31,9 @@ lambda chosen with the official metric (x7b_gaps.py / omni_s8_check.py --metric 
 not retrained, only its weights change); --calib writes the linear calibration of mix_check.py into the rules:
     python scripts/live/export_bundle.py --set s8avg_r26_mix --weights $SWP_RESULTS/x7_s8_official/x7b_weights.json \
         --weights2 $SWP_RESULTS/omni_s8_official/weights.json --out $SWP_RESULTS/bundle/candidate_v5avg_r26_mix
+Phase C (18 Nov, only what passes its rule; scripts/live/phase_c_decide.py prints the exact command): sets
+s8avg_<tag>_mix[_lag7], tag = r26 (as adopted) | r25_dino (C2: DINO image Ridge, adds dino/) | r25 | r16;
+_lag7 = the gap system retrained with the mixed loss (C3), weights under lag7_s8_mix.
 """
 import argparse
 import hashlib
@@ -68,16 +71,29 @@ DINO = {"x3h_kmunet": "x3h_kmunet_dino_s8_r25"}  # r25 + DINOv2 features (9 Nov,
 S8R = {"ace_status_max": 8}
 
 
-def mix_sets(suf):
-    """Sets of the mixed-loss retraining (18 Nov): both ensembles and the r26 image Ridge + regime are the runs
-    *_<suf>; the candidate's weights are under cand_s8_<suf> (fitted with the 2010-2016 mixed-loss image Ridge)."""
-    img = {"x3h_kmunet": f"x3h_kmunet_s8_r26_{suf}"}
+def mix_sets(suf, img=None, tag="r26", lag7=False):
+    """Sets of the mixed-loss retraining (18 Nov): both ensembles and the image Ridge + regime are runs *_<suf>;
+    the candidate's weights are under cand_s8_<suf> (fitted with the 2010-2016 mixed-loss image Ridge).
+    img / tag: the image run of the average (default the r26 one, x3h_kmunet_s8_r26_<suf>) and its label in the
+    set name. lag7=True (phase C, C3): the gap system is the retrained v4h_lag7_s8_<suf> + x3h_kmunet_lag7_s8_<suf>
+    with the weights under lag7_s8_<suf>, and the set name ends in _lag7; otherwise lag7_s8 as trained (TIMSE)."""
+    im = {"x3h_kmunet": img or f"x3h_kmunet_s8_r26_{suf}"}
     wk = {"cand": f"cand_s8_{suf}"}
-    return {f"s8omni_r26_{suf}": {"rules": S8R, "runs": {**OMNI_RUNS, "v4h_insitu": f"v4oh_s8_{suf}", **img},
-                                  "weights_key": "{}_s8", "weights_keys": wk},
-            f"s8avg_r26_{suf}": {"rules": S8R, "runs": {**S8_RUNS, "v4h_insitu": f"v4h_s8_{suf}", **img},
-                                 "weights_key": "{}_s8", "weights_keys": wk, "average": f"s8omni_r26_{suf}"}}
+    a_runs = {**S8_RUNS, "v4h_insitu": f"v4h_s8_{suf}", **im}
+    a_wk, name = dict(wk), f"s8avg_{tag}_{suf}"
+    if lag7:
+        a_runs.update({"v4h_lag7": f"v4h_lag7_s8_{suf}", "x3h_kmunet_lag7": f"x3h_kmunet_lag7_s8_{suf}"})
+        a_wk["lag7"] = f"lag7_s8_{suf}"
+        name += "_lag7"
+    return {f"s8omni_{tag}_{suf}": {"rules": S8R, "runs": {**OMNI_RUNS, "v4h_insitu": f"v4oh_s8_{suf}", **im},
+                                    "weights_key": "{}_s8", "weights_keys": wk},
+            name: {"rules": S8R, "runs": a_runs, "weights_key": "{}_s8", "weights_keys": a_wk,
+                   "average": f"s8omni_{tag}_{suf}"}}
 
+
+# phase C (18 Nov): image part of the mixed-loss average: tag -> image run (None = the adopted r26 one)
+MIX_IMG = {"r26": None, "r25_dino": "x3h_kmunet_dino_s8_r25_mix", "r25": "x3h_kmunet_s8_r25_mix",
+           "r16": "x3h_kmunet_s8_mix"}
 
 SETS = {"s0": {}, "s8": {"rules": S8R, "runs": S8_RUNS, "weights_key": "{}_s8"},
         # option B (6 Nov): the s8 candidate with the OMNI in-situ ensemble; weights from omni_s8_check.py
@@ -92,7 +108,10 @@ SETS = {"s0": {}, "s8": {"rules": S8R, "runs": S8_RUNS, "weights_key": "{}_s8"},
         "s8avg_r26": {"rules": S8R, "runs": {**S8_RUNS, **R26}, "weights_key": "{}_s8", "average": "s8omni_r26"},
         "s8omni_r25_dino": {"rules": S8R, "runs": {**OMNI_RUNS, **DINO}, "weights_key": "{}_s8"},
         "s8avg_r25_dino": {"rules": S8R, "runs": {**S8_RUNS, **DINO}, "weights_key": "{}_s8", "average": "s8omni_r25_dino"},
-        **mix_sets("mix"), **mix_sets("mix25")}
+        **mix_sets("mix"), **mix_sets("mix25"),
+        # phase C: s8avg_<tag>_mix[_lag7] (s8avg_r25_dino_mix = C2; *_lag7 = C3; r25 / r16 = C4)
+        **{k: v for tag, img in MIX_IMG.items() for lag7 in (False, True)
+           for k, v in mix_sets("mix", img, tag, lag7).items()}}
 
 
 def build_systems(set_name, with_lag13, W, W2=None):

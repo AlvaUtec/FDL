@@ -11,7 +11,10 @@
 # starts again from scratch (each takes minutes). Nothing here touches the existing runs or bundles.
 #
 # Usage (repo root, conda env swp):  bash slurm/trained/submit_mix.sh [suffix, default mix]
-# Overrides: PART_CPU, PART_GPU, EXCLUDE (default node1804,node3006; "" for none)
+# Overrides: PART_CPU, PART_GPU, EXCLUDE (default node1804,node3006; "" for none), REQUEUE_CPU=1 (CPU jobs with
+# --requeue, for PART_CPU=mit_normal,mit_preemptable), and
+#   RUNS="ens:<source>:<run> img:<run> ..."   train only these runs with the same recipe (phase C, 18 Nov:
+#   slurm/trained/submit_phase_c.sh); each needs configs/trained_<run>_<suffix>.yaml and the dataset of <run>
 # Last line: "DEPS <job ids>" = everything B3 needs (pass it to submit_mix_check.sh as DEP=...).
 set -euo pipefail
 SUF=${1:-mix}
@@ -22,6 +25,7 @@ S=slurm/trained
 R=${SWP_RESULTS:-$HOME/orcd/pool/fdl/results}
 mkdir -p logs
 X=(); [ -n "$EXCLUDE" ] && X=(--exclude="$EXCLUDE")
+[ -n "${REQUEUE_CPU:-}" ] && X+=(--requeue --kill-on-invalid-dep=yes)   # a job whose dependency failed is cancelled, not left pending
 sb()  { sbatch --parsable --export=ALL ${X[@]+"${X[@]}"} "$@"; }
 dep() { echo "--dependency=afterok:$1"; }
 
@@ -61,9 +65,26 @@ image() {                              # $1 = original image run (source ace_rts
   ALL=${ALL:+$ALL:}$p:$g
 }
 
-ensemble ace_rtsw v4h_s8
-ensemble omni+ace_rtsw v4oh_s8 "-t 03:00:00 --mem=64G" "-t 02:00:00 --mem=32G"    # OMNI: limits of submit_omni_b.sh
-image x3h_kmunet_s8_r26
-image x3h_kmunet_s8
-echo "monitor: squeue -u $USER -o '%.12i %.9P %.14j %.8T %.10M %R' | logs in logs/" >&2
+if [ -n "${RUNS:-}" ]; then              # phase C: only these runs, e.g. RUNS="ens:ace_rtsw:v4h_lag7_s8 img:x3h_kmunet_lag7_s8"
+  for spec in $RUNS; do                  # check everything first: nothing is submitted if a config or dataset is missing
+    IFS=: read -r kind a b <<< "$spec"
+    case $kind in
+      ens) src=$a; run=$b ;;
+      img) src=ace_rtsw; run=$a ;;
+      *) echo "RUNS: unknown spec $spec (ens:<source>:<run> | img:<run>)" >&2; exit 1 ;;
+    esac
+    [ -f "configs/trained_${run}_$SUF.yaml" ] || { echo "missing configs/trained_${run}_$SUF.yaml" >&2; exit 1; }
+    [ -f "$R/trained/$src/$run/dataset/meta.json" ] || { echo "no dataset in $R/trained/$src/$run/dataset" >&2; exit 1; }
+  done
+  for spec in $RUNS; do
+    IFS=: read -r kind a b <<< "$spec"
+    if [ "$kind" = ens ]; then ensemble "$a" "$b"; else image "$a"; fi
+  done
+else
+  ensemble ace_rtsw v4h_s8
+  ensemble omni+ace_rtsw v4oh_s8 "-t 03:00:00 --mem=64G" "-t 02:00:00 --mem=32G"    # OMNI: limits of submit_omni_b.sh
+  image x3h_kmunet_s8_r26
+  image x3h_kmunet_s8
+fi
+echo "monitor: squeue -u ${USER:-} -o '%.12i %.9P %.14j %.8T %.10M %R' | logs in logs/" >&2
 echo "DEPS $ALL"

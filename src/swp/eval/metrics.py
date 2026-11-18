@@ -137,3 +137,70 @@ def per_horizon(obs, pred, metric=rmse):
     H = obs.shape[1]
     return pd.Series([metric(obs[:, k], pred[:, k]) for k in range(H)],
                      index=pd.RangeIndex(1, H + 1, name="lead_h"))
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Official Benchlab score (Trillium, 13 Nov 2026; replaces TIMSE as the ranking metric). For each lead l, over all
+# the issue times of the evaluation window:
+#     o_l = sqrt( mean_i e_il^2 )                 ordinary RMSE
+#     w_l = sqrt( mean_i w(obs_il) e_il^2 )       tail-weighted RMSE
+#     score = (1/72) sum_l sqrt(o_l * w_l)        lower is better
+# w(.) is not published yet. weight="timse" uses the TIMSE threshold weights of that lead's observations
+# (then w_l = sqrt(TIMSE_l) and score_l = sqrt(RMSE_l * TRMSE_l), which matches the demo leaderboard);
+# "v" and "v2" (w proportional to the observed speed or its square, mean 1) are kept as sensitivity checks.
+
+def official_weights(y, weight="timse"):
+    y = np.asarray(y, float)
+    if weight == "timse":
+        return timse_weights(y, "unique")
+    if weight == "v":
+        return y / y.mean()
+    if weight == "v2":
+        return y ** 2 / np.mean(y ** 2)
+    raise ValueError(f"unknown weight {weight!r}")
+
+
+def official_lead_terms(Y, P, weight="timse"):
+    """Y, P: (N, H). Returns (o, w) arrays of shape (H,): RMSE and weighted RMSE per lead (pairs with a missing
+    value dropped per lead)."""
+    Y = np.asarray(Y, float)
+    P = np.asarray(P, float)
+    H = Y.shape[1]
+    o, w = np.full(H, np.nan), np.full(H, np.nan)
+    for k in range(H):
+        m = np.isfinite(Y[:, k]) & np.isfinite(P[:, k])
+        if not m.any():
+            continue
+        e2 = (P[m, k] - Y[m, k]) ** 2
+        o[k] = np.sqrt(e2.mean())
+        w[k] = np.sqrt(np.mean(official_weights(Y[m, k], weight) * e2))
+    return o, w
+
+
+def official_score(Y, P, weight="timse", leads=None):
+    """Mean over leads of sqrt(RMSE_l * weighted RMSE_l). leads: slice of lead indices (0-based) to average."""
+    o, w = official_lead_terms(Y, P, weight)
+    s = np.sqrt(o * w)
+    if leads is not None:
+        s = s[leads]
+    return float(np.nanmean(s))
+
+
+def official_blocks(Y, P, t0, block_days=90, weight="timse", min_coverage=0.5, origin=BLOCK_ORIGIN):
+    """Official score per block of issue times (each block scored as its own competition window).
+    Returns a DataFrame indexed by block: block_start, n_t0, score, rmse, wrmse (means over leads)."""
+    Y = np.asarray(Y, float)
+    P = np.asarray(P, float)
+    b = block_index(t0, block_days, origin)
+    ids, counts = np.unique(b, return_counts=True)
+    keep = ids[counts >= min_coverage * counts.max()] if ids.size else ids
+    o0 = pd.Timestamp(origin, tz="UTC")
+    rows = []
+    for i in keep:
+        m = b == i
+        o, w = official_lead_terms(Y[m], P[m], weight)
+        rows.append({"block": int(i), "block_start": o0 + pd.Timedelta(days=block_days * int(i)), "n_t0": int(m.sum()),
+                     "score": float(np.nanmean(np.sqrt(o * w))), "rmse": float(np.nanmean(o)),
+                     "wrmse": float(np.nanmean(w))})
+    return pd.DataFrame(rows).set_index("block") if rows else pd.DataFrame(
+        columns=["block_start", "n_t0", "score", "rmse", "wrmse"])

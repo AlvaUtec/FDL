@@ -61,7 +61,7 @@ def main():
         e = load_preds(mB, "regime_expert").reindex(t0s).to_numpy(np.float64)
         offs.append(BL.regime(BL.blend(ens, rb, BL.per_lead(m["w_ensemble"], 72, bands)), p, e,
                               BL.per_lead(m["lambda"], 72, bands)))
-    off = np.mean(offs, axis=0)
+    off = BL.calibrate(np.mean(offs, axis=0), b.rules.get("calib"), 72, bands)   # 18 Nov: rules calib, if any
     print(f"replay of {len(t0s)} {a.split} issue times, ACE rule '{a.ace_rule}', bundle {a.bundle}", flush=True)
     t = time.time()
     archive = {"frame": load_frame(cA["data"]),

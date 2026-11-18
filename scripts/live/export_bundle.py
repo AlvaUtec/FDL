@@ -26,6 +26,11 @@ A + B average (8 Nov): "cand" = mean of the s8 and the OMNI candidates; without 
 DINO (9 Nov, --set s8avg_r25_dino): the r25 average with the image Ridge + regime of x3h_kmunet_dino_s8_r25; adds
     dino/repo/                 the DINOv2 hub code (torch.hub cache), loaded with source="local", no network
     dino/dinov2_vits14_pretrain.pth, dino/pca.npz   the frozen ViT weights and the PCA of dino_pca.py
+Official score (18 Nov, --set s8avg_r26_mix): the active r26 average retrained with the mixed loss (runs *_mix), w /
+lambda chosen with the official metric (x7b_gaps.py / omni_s8_check.py --metric official; the gap system lag7_s8 is
+not retrained, only its weights change); --calib writes the linear calibration of mix_check.py into the rules:
+    python scripts/live/export_bundle.py --set s8avg_r26_mix --weights $SWP_RESULTS/x7_s8_official/x7b_weights.json \
+        --weights2 $SWP_RESULTS/omni_s8_official/weights.json --out $SWP_RESULTS/bundle/candidate_v5avg_r26_mix
 """
 import argparse
 import hashlib
@@ -61,6 +66,19 @@ R25 = {"x3h_kmunet": "x3h_kmunet_s8_r25"}      # image Ridge + regime trained to
 R26 = {"x3h_kmunet": "x3h_kmunet_s8_r26"}      # same, trained to 2024-06 (9 Nov; did not pass r25_check)
 DINO = {"x3h_kmunet": "x3h_kmunet_dino_s8_r25"}  # r25 + DINOv2 features (9 Nov, stage 1; did not pass r25_check)
 S8R = {"ace_status_max": 8}
+
+
+def mix_sets(suf):
+    """Sets of the mixed-loss retraining (18 Nov): both ensembles and the r26 image Ridge + regime are the runs
+    *_<suf>; the candidate's weights are under cand_s8_<suf> (fitted with the 2010-2016 mixed-loss image Ridge)."""
+    img = {"x3h_kmunet": f"x3h_kmunet_s8_r26_{suf}"}
+    wk = {"cand": f"cand_s8_{suf}"}
+    return {f"s8omni_r26_{suf}": {"rules": S8R, "runs": {**OMNI_RUNS, "v4h_insitu": f"v4oh_s8_{suf}", **img},
+                                  "weights_key": "{}_s8", "weights_keys": wk},
+            f"s8avg_r26_{suf}": {"rules": S8R, "runs": {**S8_RUNS, "v4h_insitu": f"v4h_s8_{suf}", **img},
+                                 "weights_key": "{}_s8", "weights_keys": wk, "average": f"s8omni_r26_{suf}"}}
+
+
 SETS = {"s0": {}, "s8": {"rules": S8R, "runs": S8_RUNS, "weights_key": "{}_s8"},
         # option B (6 Nov): the s8 candidate with the OMNI in-situ ensemble; weights from omni_s8_check.py
         "s8omni": {"rules": S8R, "runs": OMNI_RUNS, "weights_key": "{}_s8"},
@@ -73,7 +91,8 @@ SETS = {"s0": {}, "s8": {"rules": S8R, "runs": S8_RUNS, "weights_key": "{}_s8"},
         "s8omni_r26": {"rules": S8R, "runs": {**OMNI_RUNS, **R26}, "weights_key": "{}_s8"},
         "s8avg_r26": {"rules": S8R, "runs": {**S8_RUNS, **R26}, "weights_key": "{}_s8", "average": "s8omni_r26"},
         "s8omni_r25_dino": {"rules": S8R, "runs": {**OMNI_RUNS, **DINO}, "weights_key": "{}_s8"},
-        "s8avg_r25_dino": {"rules": S8R, "runs": {**S8_RUNS, **DINO}, "weights_key": "{}_s8", "average": "s8omni_r25_dino"}}
+        "s8avg_r25_dino": {"rules": S8R, "runs": {**S8_RUNS, **DINO}, "weights_key": "{}_s8", "average": "s8omni_r25_dino"},
+        **mix_sets("mix"), **mix_sets("mix25")}
 
 
 def build_systems(set_name, with_lag13, W, W2=None):
@@ -101,12 +120,13 @@ def _build(set_name, with_lag13, W):
         if k == "lag13" and not with_lag13:
             continue
         s = {f: runs.get(v[f], v[f]) for f in ("ensemble", "image_ridge", "regime")}
-        w = W.get(st.get("weights_key", "{}").format(k)) or (W.get(k) if not runs else None)
+        wkey = st.get("weights_keys", {}).get(k) or st.get("weights_key", "{}").format(k)
+        w = W.get(wkey) or (W.get(k) if not runs else None)
         if w:
             assert w.get("ensemble", s["ensemble"]) == s["ensemble"], (k, w.get("ensemble"), s["ensemble"])
             s.update(w_ensemble=w["w_ensemble"], **{"lambda": w["lambda"]})
         elif runs:
-            raise SystemExit(f"--set {set_name}: no weights for {st['weights_key'].format(k)} in --weights "
+            raise SystemExit(f"--set {set_name}: no weights for {wkey} in --weights "
                              "(run x7b_gaps.py first)")
         else:
             s.update(w_ensemble=v["w_ensemble"], **{"lambda": v["lambda"]})
@@ -181,6 +201,9 @@ def main():
                     help="x7b_weights.json (x7b_gaps.py): w / lambda per system, keys <system> or <system>_s8")
     ap.add_argument("--weights2", default=None,
                     help="sets with an average (s8avg*): weights of the second member (omni_s8/weights.json)")
+    ap.add_argument("--calib", default=None,
+                    help='JSON with {"calib": {"a": [..], "b": [..], "center": 400}} (mix_check.py decision.json or '
+                         "official_check.py calib.json): written into the bundle rules, applied after blend + regime")
     ap.add_argument("--dino-repo", default=None, help="DINOv2 hub code (default: torch hub cache)")
     ap.add_argument("--dino-weights", default=None, help="dinov2_vits14_pretrain.pth (default: torch hub cache)")
     ap.add_argument("--dino-pca", default=str(RESULTS / "dino" / "pca.npz"))
@@ -255,6 +278,14 @@ def main():
     sizes["unet"] = sum(f.stat().st_size for f in (out / "unet").iterdir())
     rules = {**RULES, **st.get("rules", {})}
     rules["gap_systems"] = [g for g in RULES["gap_systems"] if g[1] in systems]
+    if a.calib:
+        cal = json.load(open(a.calib)).get("calib")
+        if not cal:
+            raise SystemExit(f"--calib {a.calib}: no \"calib\" entry")
+        assert len(cal["a"]) == len(cal["b"]) == len(rules["bands"]), "calib: one a, b per lead band"
+        rules["calib"] = {"a": [float(x) for x in cal["a"]], "b": [float(x) for x in cal["b"]],
+                          "center": float(cal.get("center", 400.0))}
+        print("rules calib:", rules["calib"])
     cand = {"created_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "systems": systems, "default_system": "cand", "rules": rules, "set": a.set}
     json.dump(cand, open(out / "candidate.json", "w"), indent=1)

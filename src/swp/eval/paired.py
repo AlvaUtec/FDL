@@ -13,7 +13,7 @@ from math import comb
 import numpy as np
 import pandas as pd
 
-from .metrics import BLOCK_ORIGIN, bias, block_index, rmse, timse
+from .metrics import BLOCK_ORIGIN, bias, block_index, official_weights, rmse, timse
 
 
 def common_mask(Y, preds):
@@ -24,10 +24,29 @@ def common_mask(Y, preds):
     return m
 
 
+def _official(y, ok, preds, weight):
+    """Official Benchlab score of each model on one block: mean over leads of sqrt(RMSE_l * weighted RMSE_l),
+    on the common pairs `ok` (leads without pairs are skipped). y: (n, H); returns {model: score}."""
+    n = ok.sum(0)
+    use = n > 0
+    W = np.zeros(y.shape)
+    for k in np.flatnonzero(use):
+        W[ok[:, k], k] = official_weights(y[ok[:, k], k], weight)
+    out = {}
+    for name, p in preds.items():
+        e2 = np.where(ok, (np.asarray(p, float) - y) ** 2, 0.0)
+        o = np.sqrt(e2[:, use].sum(0) / n[use])
+        w = np.sqrt((W * e2)[:, use].sum(0) / n[use])
+        out[name] = float(np.mean(np.sqrt(o * w))) if use.any() else np.nan
+    return out
+
+
 def block_table(Y, preds, t0, rows=None, block_days=90, min_coverage=0.5, origin=BLOCK_ORIGIN,
-                thresholds="unique"):
-    """Long table (block, block_start, model, TIMSE, RMSE, bias, n_t0, n_pairs) on common pairs.
-    rows: optional bool mask over issue times (split, cadence)."""
+                thresholds="unique", score_weight="timse"):
+    """Long table (block, block_start, model, TIMSE, RMSE, bias, SCORE, n_t0, n_pairs) on common pairs.
+    rows: optional bool mask over issue times (split, cadence). SCORE (18 Nov) = official Benchlab score of the
+    block scored as its own window (swp.eval.metrics.official_score; the columns of Y are the leads), with the
+    weight `score_weight` ("timse" main, "v" / "v2" sensitivity); paired(..., metric="SCORE") compares it."""
     Y = np.asarray(Y, float)
     N = Y.shape[0]
     rows = np.ones(N, bool) if rows is None else np.asarray(rows, bool)
@@ -35,7 +54,8 @@ def block_table(Y, preds, t0, rows=None, block_days=90, min_coverage=0.5, origin
     b = block_index(t0, block_days, origin)
     ids, counts = np.unique(b[rows], return_counts=True)
     if not ids.size:
-        return pd.DataFrame(columns=["block", "block_start", "model", "TIMSE", "RMSE", "bias", "n_t0", "n_pairs"])
+        return pd.DataFrame(columns=["block", "block_start", "model", "TIMSE", "RMSE", "bias", "SCORE", "n_t0",
+                                     "n_pairs"])
     keep = ids[counts >= min_coverage * counts.max()]
     o = pd.Timestamp(origin, tz="UTC")
     out = []
@@ -43,11 +63,13 @@ def block_table(Y, preds, t0, rows=None, block_days=90, min_coverage=0.5, origin
         r = rows & (b == i)
         okr = ok[r]
         y = Y[r][okr]
+        sc = _official(Y[r], okr, {name: np.asarray(p, float)[r] for name, p in preds.items()}, score_weight)
         for name, p in preds.items():
             pp = np.asarray(p, float)[r][okr]
             out.append({"block": int(i), "block_start": o + pd.Timedelta(days=block_days * int(i)),
                         "model": name, "TIMSE": timse(y, pp, thresholds) if y.size else np.nan,
-                        "RMSE": rmse(y, pp), "bias": bias(y, pp), "n_t0": int(r.sum()), "n_pairs": int(y.size)})
+                        "RMSE": rmse(y, pp), "bias": bias(y, pp), "SCORE": sc[name], "n_t0": int(r.sum()),
+                        "n_pairs": int(y.size)})
     return pd.DataFrame(out)
 
 

@@ -318,6 +318,9 @@ def forecast(t0, bundle, work_dir, source="live", archive=None, ace_rule="live",
             if ys:
                 y = np.mean(ys, axis=0)
                 level = f"{name}: blend + regime" + (f" (mean of {len(ys)})" if len(members) > 1 else "")
+                if rules.get("calib"):                  # 16 Nov: linear calibration for the official score
+                    y = BL.calibrate(y, rules["calib"], H, bands)
+                    level += " + calib"
         except Exception as e:  # noqa: BLE001
             err("images", e)
         if y is None:

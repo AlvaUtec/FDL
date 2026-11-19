@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Prepare an alternative bundle WITHOUT uploading it: build the ZIP (--bundle-url), docker build, replay the
 # Engaging parity recording offline and compare, optionally test_local.sh. Git Bash, from the repo root.
-#   bash submission/tools/prep_alt.sh <v5avg|v5avg_r26|v5avg_r25_dino> [--test-local]
+#   [T0=<t0 of the recording>] bash submission/tools/prep_alt.sh <v5avg|v5avg_r26|v5avg_r25_dino|v5avg_r26_mix|v5avg_r26_mix_lag7> [--test-local]
 # Needs: candidate_<name>.zip in the repo root, ~/Downloads/parity_<name>_$T0.tgz, Docker running.
 set -euo pipefail
 NAME=${1:?name}; TL=${2:-}
@@ -10,6 +10,8 @@ case "$NAME" in
   v5avg)          MD5=ca05ef5d3d44a70bae779b57e9fca883; DIR=v5avg_url;  IMG=swp-v5avg ;;
   v5avg_r26)      MD5=4cd50495b553c99fa117254de3fc93a1; DIR=v5avg_r26;  IMG=swp-r26 ;;
   v5avg_r25_dino) MD5=c1071b9fbb8b9524674924b69551794b; DIR=v5avg_dino; IMG=swp-dino ;;
+  v5avg_r26_mix)  MD5=3736e5fe4164f0862226ac2cae1465ee; DIR=v5avg_r26_mix;  IMG=swp-mix ;;
+  v5avg_r26_mix_lag7) MD5=2ca1f9bdc3896e37e52891566963ea77; DIR=v5avg_r26_mix_lag7; IMG=swp-mixlag7 ;;
   *) echo "unknown name $NAME"; exit 2 ;;
 esac
 ROOT=$(pwd); B=submission/_build/$DIR; URL=https://github.com/AlvaUtec/prisma-swp-bundles/releases/download/bundles-v1/candidate_$NAME.zip

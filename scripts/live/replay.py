@@ -7,6 +7,10 @@ candidate (differences of ~1e-3 km/s from float rounding). With --ace-rule live 
 row t0 - 2 h, no rtsw fill in the archive) the difference is the cost of the latency, as in X7 ace_hide1.
 
     python scripts/live/replay.py --bundle $SWP_RESULTS/bundle/candidate_v2 --n 40 --ace-rule train
+Phase D (18 Nov night): the offline reference follows the bundle. A member with "stack" is rebuilt from the stored
+predictions of its three families and the image Ridge with swp.live.blend.stack_members (the same function the
+live code calls) and the stack's lambda; rules["qmap"] is applied to the reference like rules["calib"]. The last
+line (GATE) counts the candidate-system issue times within --tol km/s of that reference.
 """
 import argparse
 import json
@@ -40,6 +44,7 @@ def main():
     ap.add_argument("--split", default="test", choices=["val", "test"])
     ap.add_argument("--ace-rule", default="train", choices=["train", "live"])
     ap.add_argument("--configs", default=str(ROOT / "configs"), help="where trained_<run>.yaml live")
+    ap.add_argument("--tol", type=float, default=1e-4, help="km/s; tolerance of the GATE line")
     a = ap.parse_args()
     b = Bundle(a.bundle)
     sysd = b.systems["cand"]
@@ -59,9 +64,18 @@ def main():
         rb = load_preds(mB, "ridge").reindex(t0s).to_numpy(np.float64)
         p = load_preds(mB, "regime_p").reindex(t0s).to_numpy(np.float64)
         e = load_preds(mB, "regime_expert").reindex(t0s).to_numpy(np.float64)
-        offs.append(BL.regime(BL.blend(ens, rb, BL.per_lead(m["w_ensemble"], 72, bands)), p, e,
-                              BL.per_lead(m["lambda"], 72, bands)))
+        if m.get("stack"):                              # phase D: the stacked member, from its families
+            fam = {f: load_preds(mA, f).reindex(t0s).to_numpy(np.float64) for f in ("ridge", "xgb", "nn")}
+            bl = BL.stack_members({**fam, "image": rb}, m["stack"]["weights"], 72, bands)
+            lam = m["stack"].get("lambda", m["lambda"])
+        else:
+            bl, lam = BL.blend(ens, rb, BL.per_lead(m["w_ensemble"], 72, bands)), m["lambda"]
+        offs.append(BL.regime(bl, p, e, BL.per_lead(lam, 72, bands)))
     off = BL.calibrate(np.mean(offs, axis=0), b.rules.get("calib"), 72, bands)   # 18 Nov: rules calib, if any
+    off = BL.qmap(off, b.rules.get("qmap"), 72, bands)                           # phase D: rules qmap, if any
+    print("offline reference: " + "; ".join(
+        f"{m['ensemble']} {'stack ' + json.dumps(m['stack']['weights']) if m.get('stack') else 'blend w ' + json.dumps(m['w_ensemble'])}"
+        for m in members) + ("; + calib" if b.rules.get("calib") else "") + ("; + qmap" if b.rules.get("qmap") else ""), flush=True)
     print(f"replay of {len(t0s)} {a.split} issue times, ACE rule '{a.ace_rule}', bundle {a.bundle}", flush=True)
     t = time.time()
     archive = {"frame": load_frame(cA["data"]),
@@ -88,6 +102,13 @@ def main():
     print(f"\nmax |live - offline| over all t0 and leads: {df.max_abs_diff.max():.4g} km/s; "
           f"median per-t0 max {df.max_abs_diff.median():.4g}; levels {df.level.value_counts().to_dict()}; "
           f"mean {df.seconds.mean():.1f} s per forecast")
+    cand = df[df.system == "cand"]
+    n_ok = int((cand.max_abs_diff <= a.tol).sum())
+    n_err = int((df.errors != "[]").sum())
+    other = df[df.system != "cand"].system.astype(str).value_counts().to_dict()
+    print(f"GATE (candidate system vs its offline reference, tolerance {a.tol:g} km/s): {n_ok}/{len(cand)} issue times "
+          f"within tolerance; other systems {other or 'none'}; issue times with errors {n_err}  ->  "
+          f"{'OK' if len(cand) and n_ok == len(cand) and not n_err else 'NOT OK'}")
     f = RESULTS / "x7" / f"replay_{a.split}_{a.ace_rule}_{Path(a.bundle).name}.csv"   # one file per bundle
     f.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(f, index=False)

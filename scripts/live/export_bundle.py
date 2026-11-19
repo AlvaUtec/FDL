@@ -34,6 +34,12 @@ not retrained, only its weights change); --calib writes the linear calibration o
 Phase C (18 Nov, only what passes its rule; scripts/live/phase_c_decide.py prints the exact command): sets
 s8avg_<tag>_mix[_lag7], tag = r26 (as adopted) | r26_dino / r25_dino (DINO image Ridge, adds dino/) | r25 | r16;
 _lag7 = the gap system retrained with the mixed loss (C3), weights under lag7_s8_mix.
+Phase D (18 Nov night, claude/fase_d_fdl.md), on top of s8avg_r26_mix_lag7:
+    --set s8avg_r26_mix_lag7_stack --stack $SWP_RESULTS/phase_c/extra_choices.json
+        D1: each member of "cand" gets "stack": {"weights": [[ridge, xgb, nn, image] per band], "lambda": [...]}
+        (phase_c_extra.py, chosen on validation); w_ensemble / lambda stay as the fallback of the live code
+    --qmap $SWP_RESULTS/phase_d/d3_<cand>_decision.json
+        D3: its "qmap" ({"x": [[..] per band], "y": [[..] per band]}) is written into the rules (only if it passed)
 """
 import argparse
 import hashlib
@@ -112,6 +118,40 @@ SETS = {"s0": {}, "s8": {"rules": S8R, "runs": S8_RUNS, "weights_key": "{}_s8"},
         # phase C: s8avg_<tag>_mix[_lag7] (s8avg_r25_dino_mix = C2; *_lag7 = C3; r25 / r16 = C4)
         **{k: v for tag, img in MIX_IMG.items() for lag7 in (False, True)
            for k, v in mix_sets("mix", img, tag, lag7).items()}}
+# phase D (D1): the same runs and weights, plus the stacking weights of --stack on the members of "cand"
+SETS["s8avg_r26_mix_lag7_stack"] = {**SETS["s8avg_r26_mix_lag7"], "stack": True}
+STACK_ORDER = ("v4h_s8_mix", "v4oh_s8_mix")        # members A, B: the order of phase_c_extra.py (PC.ENS_M)
+
+
+def add_stack(systems, choices, n_bands=3):
+    """Attach the stacking weights of phase_c_extra.py (extra_choices.json["stack"], one entry per member in the
+    order A, B) to the members of systems["cand"]. Checks the order, the shape and that every band sums to 1."""
+    members = systems["cand"].get("members") or []
+    if [m["ensemble"] for m in members] != list(STACK_ORDER):
+        raise SystemExit(f"--stack: expected members {STACK_ORDER}, got {[m['ensemble'] for m in members]}")
+    if len(choices) != len(members):
+        raise SystemExit(f"--stack: {len(choices)} entries for {len(members)} members")
+    for m, c in zip(members, choices):
+        W = np.asarray(c["weights_ridge_xgb_nn_image"], np.float64)
+        lam = [float(x) for x in c["lambda"]]
+        if W.shape != (n_bands, 4) or (W < 0).any() or np.abs(W.sum(1) - 1).max() > 1e-6 or len(lam) != n_bands:
+            raise SystemExit(f"--stack: bad weights for {m['ensemble']}: {W.tolist()} lambda {lam}")
+        m["stack"] = {"families": ["ridge", "xgb", "nn", "image"], "weights": [[float(x) for x in r] for r in W],
+                      "lambda": lam}
+    return systems
+
+
+def read_qmap(path, n_bands=3):
+    """rules["qmap"] from the decision file of phase_d_check.py (key "qmap"; absent when D3 did not pass)."""
+    q = json.load(open(path)).get("qmap")
+    if not q:
+        raise SystemExit(f"--qmap {path}: no \"qmap\" entry (D3 did not pass its rule?)")
+    x, y = [[float(v) for v in r] for r in q["x"]], [[float(v) for v in r] for r in q["y"]]
+    ok = len(x) == len(y) == n_bands and all(len(a) == len(b) >= 2 and (np.diff(a) > 0).all() and (np.diff(b) >= 0).all()
+                                             for a, b in zip(x, y))
+    if not ok:
+        raise SystemExit(f"--qmap {path}: needs {n_bands} bands, x strictly increasing and y non-decreasing")
+    return {"x": x, "y": y}
 
 
 def build_systems(set_name, with_lag13, W, W2=None):
@@ -223,6 +263,11 @@ def main():
     ap.add_argument("--calib", default=None,
                     help='JSON with {"calib": {"a": [..], "b": [..], "center": 400}} (mix_check.py decision.json or '
                          "official_check.py calib.json): written into the bundle rules, applied after blend + regime")
+    ap.add_argument("--stack", default=None,
+                    help="extra_choices.json of phase_c_extra.py: stacking weights of the members of cand "
+                         "(only with a *_stack set, so the set name says what the bundle is)")
+    ap.add_argument("--qmap", default=None,
+                    help="d3_<cand>_decision.json of phase_d_check.py: its \"qmap\" goes into the bundle rules")
     ap.add_argument("--dino-repo", default=None, help="DINOv2 hub code (default: torch hub cache)")
     ap.add_argument("--dino-weights", default=None, help="dinov2_vits14_pretrain.pth (default: torch hub cache)")
     ap.add_argument("--dino-pca", default=str(RESULTS / "dino" / "pca.npz"))
@@ -235,6 +280,10 @@ def main():
     W = json.load(open(a.weights)) if a.weights else {}
     W2 = json.load(open(a.weights2)) if a.weights2 else None
     systems = build_systems(a.set, a.with_lag13, W, W2)
+    if bool(st.get("stack")) != bool(a.stack):
+        raise SystemExit(f"--set {a.set}: " + ("needs --stack" if st.get("stack") else "--stack needs a *_stack set"))
+    if a.stack:
+        systems = add_stack(systems, json.load(open(a.stack))["stack"], len(RULES["bands"]))
     for k, s in systems.items():
         print(f"system {k}: {s}")
     status_max = st.get("rules", {}).get("ace_status_max", 0)
@@ -305,6 +354,9 @@ def main():
         rules["calib"] = {"a": [float(x) for x in cal["a"]], "b": [float(x) for x in cal["b"]],
                           "center": float(cal.get("center", 400.0))}
         print("rules calib:", rules["calib"])
+    if a.qmap:
+        rules["qmap"] = read_qmap(a.qmap, len(rules["bands"]))
+        print("rules qmap:", rules["qmap"])
     cand = {"created_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "systems": systems, "default_system": "cand", "rules": rules, "set": a.set}
     json.dump(cand, open(out / "candidate.json", "w"), indent=1)

@@ -13,6 +13,9 @@ Steps (every one guarded; the forecast always has 72 finite values):
   4. In-situ features with the training code (swp.live.features.features_at); ensemble of Ridge + XGBoost +
      NN (mean of the members that work). A system with "members" (8 Nov: A + B average) runs steps 4-5 for
      each member (its own ensemble, image Ridge, regime, weights) and returns the mean of the members that work.
+     Phase D (18 Nov night), only when the bundle carries the keys: a member with "stack" combines its three
+     in-situ families and the image Ridge with one weight each per lead band (swp.live.blend.stack_members) instead
+     of w * ensemble + (1 - w) * image; rules["qmap"] maps the final output (swp.live.blend.qmap).
   5. AIA 193 / 211 (+ HMI) targets like the training archive (swp.live.images), coronal-hole features;
      if the newest image is missing, images up to 6 / 12 / 24 h older (X7: still better than none); no
      HMI -> magnetic features empty (X7: same score). Image Ridge, blend per lead band, regime correction.
@@ -126,19 +129,20 @@ def frame_for_run(frame, cfg):
     return frame
 
 
-def ensemble(bundle, run, frame, t0, diag):
+def ensemble(bundle, run, frame, t0, diag, fams=None):
+    """Mean of the in-situ families that work. fams (a dict, phase D): filled with {family: its (H,) prediction}."""
     cfg = bundle.cfg(run)
     f = features_at(frame_for_run(frame, cfg), [t0], cfg)
     if f["names"] != bundle.names(run):
         raise ValueError(f"{run}: in-situ feature names differ from the bundle")
     mods = bundle.models(run, ("ridge", "xgb", "nn"))
-    preds, errs = [], {}
+    preds, errs = {}, {}
     for fam, m in mods.items():
         try:
             p = m.predict(f["X"], f["base"], f["channels"]) if fam == "nn" else m.predict(f["X"], f["base"])
             p = np.asarray(p, np.float64)[0]
             if np.isfinite(p).all():
-                preds.append(p)
+                preds[fam] = p
             else:
                 errs[fam] = "non-finite"
         except Exception as e:  # noqa: BLE001
@@ -146,7 +150,9 @@ def ensemble(bundle, run, frame, t0, diag):
     diag["ensemble_members"] = {"ok": [k for k in mods if k not in errs], "errors": errs}
     if not preds:
         raise RuntimeError("no ensemble member worked")
-    return np.mean(preds, axis=0), f
+    if fams is not None:
+        fams.update(preds)
+    return np.mean(list(preds.values()), axis=0), f
 
 
 def image_part(bundle, sysd, frame, t0, diag, table_fn, extra_tables=None):
@@ -267,11 +273,17 @@ def forecast(t0, bundle, work_dir, source="live", archive=None, ace_rule="live",
     #    system itself is its only member
     members = sysd.get("members") or [sysd]
     ens_m = [None] * len(members)
+    fam_m = [None] * len(members)                       # phase D: per-family predictions of the members with "stack"
     if frame is not None and use:
         for i, m in enumerate(members):
             try:
                 d = diag if len(members) == 1 else {}
-                ens_m[i], _ = ensemble(bundle, m["ensemble"], frame, t0, d)
+                if m.get("stack"):
+                    fams = {}
+                    ens_m[i], _ = ensemble(bundle, m["ensemble"], frame, t0, d, fams)
+                    fam_m[i] = fams
+                else:
+                    ens_m[i], _ = ensemble(bundle, m["ensemble"], frame, t0, d)
                 if len(members) > 1:
                     diag.setdefault("ensemble_members", {})[m["ensemble"]] = d["ensemble_members"]
             except Exception as e:  # noqa: BLE001
@@ -302,8 +314,8 @@ def forecast(t0, bundle, work_dir, source="live", archive=None, ace_rule="live",
             diag["image_net"] = {**net, **fetch["f"].state()}
             return pd.DataFrame(rows) if rows else None
         try:
-            ips, ys = {}, []
-            for m, em in zip(members, ens_m):
+            ips, ys, stacked = {}, [], []
+            for m, em, fm in zip(members, ens_m, fam_m):
                 if em is None:                          # a member whose ensemble failed is left out of the mean
                     continue
                 key = (m["image_ridge"], m["regime"])   # members sharing the image Ridge compute it once
@@ -313,14 +325,30 @@ def forecast(t0, bundle, work_dir, source="live", archive=None, ace_rule="live",
                 if ips[key] is None:
                     continue
                 rb, p, e = ips[key]
-                bl = BL.blend(em[None, :], rb[None, :], BL.per_lead(m["w_ensemble"], H, bands))
-                ys.append(BL.regime(bl, p[None, :], e[None, :], BL.per_lead(m["lambda"], H, bands))[0])
+                bl, lam = None, m["lambda"]
+                if m.get("stack") and fm is not None:   # phase D: stacking; any problem -> the ordinary blend below
+                    try:
+                        st = BL.stack_members({**fm, "image": rb}, m["stack"]["weights"], H, bands)
+                        if st is not None and np.isfinite(st).all():
+                            bl, lam = st[None, :], m["stack"].get("lambda", m["lambda"])
+                    except Exception as e2:  # noqa: BLE001
+                        err(f"stack {m['ensemble']}", e2)
+                stacked.append(bl is not None)
+                if bl is None:
+                    bl = BL.blend(em[None, :], rb[None, :], BL.per_lead(m["w_ensemble"], H, bands))
+                ys.append(BL.regime(bl, p[None, :], e[None, :], BL.per_lead(lam, H, bands))[0])
             if ys:
                 y = np.mean(ys, axis=0)
-                level = f"{name}: blend + regime" + (f" (mean of {len(ys)})" if len(members) > 1 else "")
+                how = "blend" if not any(stacked) else ("stack" if all(stacked) else "stack/blend")
+                level = f"{name}: {how} + regime" + (f" (mean of {len(ys)})" if len(members) > 1 else "")
+                if any(m.get("stack") for m in members):
+                    diag["stack"] = {"members_stacked": int(sum(stacked)), "members_used": len(ys)}
                 if rules.get("calib"):                  # 16 Nov: linear calibration for the official score
                     y = BL.calibrate(y, rules["calib"], H, bands)
                     level += " + calib"
+                if rules.get("qmap"):                   # phase D (D3): monotone map of the output per lead band
+                    y = BL.qmap(y, rules["qmap"], H, bands)
+                    level += " + qmap"
         except Exception as e:  # noqa: BLE001
             err("images", e)
         if y is None:

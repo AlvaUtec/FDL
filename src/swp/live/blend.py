@@ -5,6 +5,9 @@
 Weights and lambda are fixed per lead band (chosen on validation 2017-2020); fit_* reproduce that choice.
 18 Nov: fit_weights / fit_lambda take metric="timse" (as always: validation TIMSE_90d) or "official" (the
 Benchlab ranking metric, mean over leads of sqrt(RMSE * weighted RMSE), per 90-day block of validation).
+Phase D (18 Nov night, claude/fase_d_fdl.md), both optional and off unless the bundle carries their key:
+    stack_members   one weight per model family and lead band instead of w * mean(families) + (1 - w) * image Ridge
+    qmap            monotone piecewise-linear map of the output per lead band, applied after blend + regime
 """
 import numpy as np
 
@@ -42,6 +45,49 @@ def calibrate(y, calib, H=72, bands=BANDS):
     c = float(calib.get("center", 400.0))
     y = np.asarray(y, np.float64)
     return y + a + (b - 1.0) * (y - c)
+
+
+FAMILIES = ("ridge", "xgb", "nn", "image")            # order of the stacking weights (phase_c_extra.py)
+
+
+def stack_members(preds, weights, H=72, bands=BANDS):
+    """Stacking of one member (phase D, D1): one weight per family and lead band (sum 1, chosen on validation
+    with the official score by scripts/live/phase_c_extra.py) replaces w * mean(Ridge, XGBoost, NN) + (1 - w) * image:
+        y[band] = sum_f weights[band][f] * preds[f][band]            f in FAMILIES = ridge, xgb, nn, image
+    preds: {family: (H,) or (N, H)}; a family may be absent or None (it failed live). weights: one row of
+    len(FAMILIES) per band. Returns the stacked prediction, or None when a missing family has a non-zero weight in
+    some band: the caller then uses the member's ordinary blend (mean of the families that work), i.e. the
+    mixed-loss member as measured, instead of renormalised weights that nobody measured."""
+    W = np.asarray(weights, np.float64)
+    if W.shape != (len(bands), len(FAMILIES)):
+        raise ValueError(f"stack weights: expected {len(bands)} x {len(FAMILIES)}, got {W.shape}")
+    have = {f: np.asarray(preds[f], np.float64) for f in FAMILIES if preds.get(f) is not None}
+    if any(W[:, i].any() and f not in have for i, f in enumerate(FAMILIES)) or not have:
+        return None
+    out = np.full(next(iter(have.values())).shape, np.nan)
+    for (lo, hi), w in zip(bands, W):
+        acc = 0.0
+        for i, f in enumerate(FAMILIES):
+            if w[i]:
+                acc = acc + w[i] * have[f][..., lo - 1:hi]
+        out[..., lo - 1:hi] = acc
+    return out
+
+
+def qmap(y, q, H=72, bands=BANDS):
+    """Monotone map of the output per lead band (phase D, D3), applied after blend + regime like calibrate:
+    piecewise linear through the nodes (x[band][k], y[band][k]) and with slope 1 outside them (the offset of the
+    end node continues), so it is continuous and never decreasing. q = {"x": [[..] per band], "y": [[..] per band]}
+    (x strictly increasing, y non-decreasing). Identity when q is empty. Works on (H,) or (N, H) arrays."""
+    if not q:
+        return y
+    y = np.asarray(y, np.float64)
+    out = y.copy()
+    for (lo, hi), xs, ys in zip(bands, q["x"], q["y"]):
+        xs, ys = np.asarray(xs, np.float64), np.asarray(ys, np.float64)
+        v = y[..., lo - 1:hi]
+        out[..., lo - 1:hi] = np.interp(v, xs, ys) + (v - np.clip(v, xs[0], xs[-1]))
+    return out
 
 
 METRICS = {"timse": "TIMSE", "official": "SCORE"}      # fit_* metric -> column of paired.block_table

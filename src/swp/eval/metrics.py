@@ -21,6 +21,8 @@ the live evaluation) and is the headline number for model selection.
 
 Lower is better. Pairs with a missing prediction or observation are dropped.
 """
+import os
+
 import numpy as np
 import pandas as pd
 
@@ -145,12 +147,58 @@ def per_horizon(obs, pred, metric=rmse):
 #     o_l = sqrt( mean_i e_il^2 )                 ordinary RMSE
 #     w_l = sqrt( mean_i w(obs_il) e_il^2 )       tail-weighted RMSE
 #     score = (1/72) sum_l sqrt(o_l * w_l)        lower is better
-# w(.) is not published yet. weight="timse" uses the TIMSE threshold weights of that lead's observations
-# (then w_l = sqrt(TIMSE_l) and score_l = sqrt(RMSE_l * TRMSE_l), which matches the demo leaderboard);
-# "v" and "v2" (w proportional to the observed speed or its square, mean 1) are kept as sensitivity checks.
+# M1 (25 Nov): weight="pct" is the published scorer (starter kit, scoring_demo/swp_scoring/core/metric.py,
+# timse_percentile): TIMSE_l = 1 / (v_max - v_min) * sum_{k=0}^{99} (q_{k+1} - q_k) * M_k, with q_k the linear
+# quantiles k / 100 of that lead's observations and M_k the MSE over the observations >= q_k; w_l = sqrt(TIMSE_l).
+# It is the default. "timse" (unique-value thresholds, the first hypothesis: 97.84 / 92.65 / 91.72 on the demo where
+# the scorer gives 107.77 / 106.46 / 93.51), "v" and "v2" are kept only to reproduce the numbers of 13-19 Nov.
+OFFICIAL_WEIGHT = os.environ.get("SWP_OFFICIAL_WEIGHT", "pct")     # "timse" reproduces 13-19 Nov
+PCT_INTERVALS = 100
 
-def official_weights(y, weight="timse"):
+
+def timse_percentile(y, yhat, n=PCT_INTERVALS, method="linear"):
+    """TIMSE of the published scorer for ONE lead's valid pairs: the body of
+    scoring_demo/swp_scoring/core/metric.py::timse_percentile (starter kit 75891df), statement by statement.
+    Constant observations (v_max == v_min) give 0, as there."""
+    observed = np.asarray(y, dtype=float).ravel()
+    predicted = np.asarray(yhat, dtype=float).ravel()
+    m = observed.size
+    if m == 0:
+        raise ValueError("timse_percentile() requires at least one pair")
+    span = observed.max() - observed.min()
+    if span == 0.0:
+        return 0.0
+    q = np.quantile(observed, np.arange(n + 1) / n, method=method)
+    widths = np.diff(q)
+    order = np.argsort(observed, kind="stable")
+    v_sorted = observed[order]
+    sq_err_sorted = ((observed - predicted) ** 2)[order]
+    suffix_sum = np.concatenate([np.cumsum(sq_err_sorted[::-1])[::-1], [0.0]])
+    first = np.searchsorted(v_sorted, q[:-1], side="left")     # first sorted index with v >= q_k
+    n_k = m - first                                            # >= 1, since every q_k <= v_max
+    m_k = suffix_sum[first] / n_k
+    return float(np.sum(np.where(widths > 0, widths * m_k, 0.0)) / span)
+
+
+def timse_percentile_weights(y, n=PCT_INTERVALS, method="linear"):
+    """Per-sample weights w_i with timse_percentile(y, yhat) = mean(w_i * e_i^2) on this set of y (what the fits
+    and the block tables use; zeros when the observations are constant, as the scorer's TIMSE is 0 there)."""
+    y = np.asarray(y, float).ravel()
+    if y.size == 0:
+        return np.empty(0)
+    span = y.max() - y.min()
+    if span == 0.0:
+        return np.zeros(y.size)
+    q = np.quantile(y, np.arange(n + 1) / n, method=method)
+    n_ge = y.size - np.searchsorted(np.sort(y), q[:-1], side="left")       # #(y >= q_k)
+    c = np.cumsum(np.diff(q) / (span * n_ge))
+    return y.size * c[np.searchsorted(q[:-1], y, side="right") - 1]         # the thresholds q_k <= y_i
+
+
+def official_weights(y, weight=OFFICIAL_WEIGHT):
     y = np.asarray(y, float)
+    if weight == "pct":
+        return timse_percentile_weights(y)
     if weight == "timse":
         return timse_weights(y, "unique")
     if weight == "v":
@@ -160,7 +208,7 @@ def official_weights(y, weight="timse"):
     raise ValueError(f"unknown weight {weight!r}")
 
 
-def official_lead_terms(Y, P, weight="timse"):
+def official_lead_terms(Y, P, weight=OFFICIAL_WEIGHT):
     """Y, P: (N, H). Returns (o, w) arrays of shape (H,): RMSE and weighted RMSE per lead (pairs with a missing
     value dropped per lead)."""
     Y = np.asarray(Y, float)
@@ -177,7 +225,7 @@ def official_lead_terms(Y, P, weight="timse"):
     return o, w
 
 
-def official_score(Y, P, weight="timse", leads=None):
+def official_score(Y, P, weight=OFFICIAL_WEIGHT, leads=None):
     """Mean over leads of sqrt(RMSE_l * weighted RMSE_l). leads: slice of lead indices (0-based) to average."""
     o, w = official_lead_terms(Y, P, weight)
     s = np.sqrt(o * w)
@@ -186,7 +234,7 @@ def official_score(Y, P, weight="timse", leads=None):
     return float(np.nanmean(s))
 
 
-def official_blocks(Y, P, t0, block_days=90, weight="timse", min_coverage=0.5, origin=BLOCK_ORIGIN):
+def official_blocks(Y, P, t0, block_days=90, weight=OFFICIAL_WEIGHT, min_coverage=0.5, origin=BLOCK_ORIGIN):
     """Official score per block of issue times (each block scored as its own competition window).
     Returns a DataFrame indexed by block: block_start, n_t0, score, rmse, wrmse (means over leads)."""
     Y = np.asarray(Y, float)

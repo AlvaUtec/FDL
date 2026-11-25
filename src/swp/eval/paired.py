@@ -13,7 +13,7 @@ from math import comb
 import numpy as np
 import pandas as pd
 
-from .metrics import BLOCK_ORIGIN, bias, block_index, official_weights, rmse, timse
+from .metrics import BLOCK_ORIGIN, OFFICIAL_WEIGHT, bias, block_index, official_weights, rmse, timse
 
 
 def common_mask(Y, preds):
@@ -42,11 +42,11 @@ def _official(y, ok, preds, weight):
 
 
 def block_table(Y, preds, t0, rows=None, block_days=90, min_coverage=0.5, origin=BLOCK_ORIGIN,
-                thresholds="unique", score_weight="timse"):
+                thresholds="unique", score_weight=OFFICIAL_WEIGHT):
     """Long table (block, block_start, model, TIMSE, RMSE, bias, SCORE, n_t0, n_pairs) on common pairs.
     rows: optional bool mask over issue times (split, cadence). SCORE (18 Nov) = official Benchlab score of the
     block scored as its own window (swp.eval.metrics.official_score; the columns of Y are the leads), with the
-    weight `score_weight` ("timse" main, "v" / "v2" sensitivity); paired(..., metric="SCORE") compares it."""
+    weight `score_weight` (M1, 25 Nov: "pct" = the published scorer, the default; "timse", "v", "v2" = 13-19 Nov); paired(..., metric="SCORE") compares it."""
     Y = np.asarray(Y, float)
     N = Y.shape[0]
     rows = np.ones(N, bool) if rows is None else np.asarray(rows, bool)

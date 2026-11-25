@@ -24,8 +24,10 @@ def test_one_lead_is_geometric_mean_of_rmse_and_trmse():
     rng = np.random.default_rng(1)
     y = rng.uniform(300, 800, (200, 1))
     p = y + rng.normal(30, 40, y.shape)
-    s = M.official_score(y, p)
+    s = M.official_score(y, p, weight="timse")
     assert np.isclose(s, np.sqrt(M.rmse(y[:, 0], p[:, 0]) * np.sqrt(M.timse(y[:, 0], p[:, 0]))))
+    s = M.official_score(y, p)                                  # M1: the default is the published scorer
+    assert np.isclose(s, np.sqrt(M.rmse(y[:, 0], p[:, 0]) * np.sqrt(M.timse_percentile(y[:, 0], p[:, 0]))))
 
 
 def test_score_is_mean_of_lead_scores_and_ignores_missing():
@@ -78,11 +80,11 @@ def test_closed_form_grid_matches_direct_scoring():
     t0 = pd.date_range("2024-01-01", periods=400, freq="6h", tz="UTC")
     Y = rng.uniform(300, 800, (400, 72))
     P = Y + rng.normal(40, 60, Y.shape)
-    S = ns["block_stats"](Y, P, t0, "timse")
     a, b = -25.0, 0.9
-    grid = ns["scores_grid"](S, a, b - 1.0)
-    direct = M.official_blocks(Y, BL.calibrate(P, {"a": [a] * 3, "b": [b] * 3, "center": 400}), t0)
-    assert np.allclose(np.nanmean(grid, axis=1), direct.score.to_numpy())
+    for w in ("timse", "pct"):
+        grid = ns["scores_grid"](ns["block_stats"](Y, P, t0, w), a, b - 1.0)
+        direct = M.official_blocks(Y, BL.calibrate(P, {"a": [a] * 3, "b": [b] * 3, "center": 400}), t0, weight=w)
+        assert np.allclose(np.nanmean(grid, axis=1), direct.score.to_numpy())
 
 
 def _script_ns(*slices):
@@ -107,7 +109,7 @@ def test_b0_table_scores_common_pairs_and_pairs_with_the_reference():
     R = pd.DataFrame(rows).set_index("run")
     Yc = Y.copy()
     Yc[:20, :5] = np.nan
-    assert np.isclose(R.at["timse", "score"], M.official_blocks(Yc, P[("timse", "ridge")], t0).score.mean())
+    assert np.isclose(R.at["timse", "score"], M.official_blocks(Yc, P[("timse", "ridge")], t0, weight="timse").score.mean())
     assert np.isclose(R.at["mse", "score_v2"], M.official_blocks(Yc, P[("mse", "ridge")], t0, weight="v2").score.mean())
     assert R.at["mse", "ref"] == "timse" and R.at["mse", "mean_%"] < 0 and pd.isna(R.at["timse", "mean_%"])
     assert 30 < R.at["timse", "bias_kms"] < 50 and set(blocks.run) == {"timse", "mse"}

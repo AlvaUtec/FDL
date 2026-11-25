@@ -18,8 +18,9 @@ stack (the final cand, phase_c/extra_choices.json) and mix:
   (d) RMSE and bias by observed speed (< 400, 400-550, 550-700, >= 700), CME / non-CME separately;
   (e) fraction of the hours >= 700 and 550-700 km/s that are CME (unique hours of the s8 frame);
   (f) CME hours per block.
-The ceiling is -(mean over blocks of c / a - 1) on stack, y8, weight timse, 2025-07 ->. Rule fixed before the
-numbers (fase_d section 5, "Fase E"): ceiling < 3 % -> E2 and E3 are not done, the phase is documented and closed.
+The ceiling is -(mean over blocks of c / a - 1) on stack, 2025-07 ->, with the headline target and weight
+(--target y0 --weight pct since M1, 25 Nov: status-0 targets and the published scorer; y8 / timse = 19 Nov).
+19 Nov rule: ceiling < 3 % -> close. Since the re-plan of 25 Nov (plan_semana) E1 is informative, not a gate.
 
     python scripts/live/phase_e_check.py --only fetch          # login node: download the list (a few seconds)
     OPENBLAS_NUM_THREADS=1 python scripts/live/phase_e_check.py --only e1
@@ -184,7 +185,7 @@ def fractions(period, v, T, S_, E_, cov_end):
     return out
 
 
-def e1(S, out, ev, meta):
+def e1(S, out, ev, meta, tgt0="y0", w0="pct"):
     import mix_check as MC
     import phase_d_check as PD
     from official_check import WEIGHTS, paired
@@ -236,7 +237,7 @@ def e1(S, out, ev, meta):
                                            **paired(x.score, a.score)})
                         checks.append({"period": period, "target": tgt, "weight": w, "cand": k, "cmp": "b vs a",
                                        **paired(b.score, a.score)})
-                        if tgt == "y8" and w == "timse":
+                        if tgt == tgt0 and w == w0:
                             for blk in a.index:
                                 m = bi == blk
                                 tb_ = tau[m]
@@ -249,16 +250,16 @@ def e1(S, out, ev, meta):
                                                "cme_hours": int(np.unique(tb_[cme[m] & lab[m]]).size),
                                                "labelled_hours": int(np.unique(tb_[lab[m]]).size),
                                                "frac_pairs_cme": float((cme[m] & lab[m]).sum() / max(lab[m].sum(), 1))})
-            bins += bins_rows(period, P, np.where(lab, S["Ys"]["y8"].reindex(T).to_numpy(), np.nan), cme)
+            bins += bins_rows(period, P, np.where(lab, S["Ys"][tgt0].reindex(T).to_numpy(), np.nan), cme)
             fracs += fractions(period, v, T, S_, E_, cov_end)
     C, K, Bk, Bn, Fr = (pd.DataFrame(x) for x in (rows, checks, blocks, bins, fracs))
     for name, df in (("scores", C), ("checks", K), ("blocks", Bk), ("bins", Bn), ("fractions", Fr)):
         df.to_csv(out / f"e1_{name}.csv", index=False)
     for period in ("val", "test", "recent"):
-        print(f"\n== {period}: {PC.LABEL.get(period, period)}; y8, weight timse (score = official, lower is better)")
-        g = C[(C.period == period) & (C.target == "y8") & (C.weight == "timse")].set_index("cand")
+        print(f"\n== {period}: {PC.LABEL.get(period, period)}; {tgt0}, weight {w0} (score = official, lower is better)")
+        g = C[(C.period == period) & (C.target == tgt0) & (C.weight == w0)].set_index("cand")
         print(g[["a_all", "b_no_cme", "c_perfect_cme", "c_icme", "c_shift", "n_blocks"]].round(2).to_string())
-        k = K[(K.period == period) & (K.weight == "timse")]
+        k = K[(K.period == period) & (K.weight == w0)]
         for _, r in k.iterrows():
             print(f"   {r['cand']:5s} {r['target']} {r['cmp']}: {r['mean_%']:+.2f} % [{r['lo_%']:+.2f}, {r['hi_%']:+.2f}] "
                   f"{r['better']}")
@@ -267,27 +268,28 @@ def e1(S, out, ev, meta):
             block_start=lambda d: pd.to_datetime(d.block_start).dt.date).round(2).to_string(index=False))
         order = [x[2] for x in SPEED_BINS]
         g = Bn[(Bn.period == period)]
-        print(f"-- {period}: RMSE / bias (km/s) by observed speed, y8, CME vs non-CME (pairs)")
+        print(f"-- {period}: RMSE / bias (km/s) by observed speed, {tgt0}, CME vs non-CME (pairs)")
         print(g.pivot_table(index=["speed_kms", "hours"], columns="cand", values=["rmse", "bias_kms"], sort=False)
               .reindex(order, level=0).round(1).to_string())
         print(g[g.cand == "stack"].set_index(["speed_kms", "hours"]).n_pairs.reindex(order, level=0).to_dict())
         print(f"-- {period}: fraction of the hours that are CME (unique hours of the s8 frame)")
         print(Fr[Fr.period == period].drop(columns="period").round(3).to_string(index=False))
-    r = K[(K.period == "recent") & (K.target == "y8") & (K.weight == "timse") & (K.cand == "stack") & (K.cmp == "c vs a")]
+    r = K[(K.period == "recent") & (K.target == tgt0) & (K.weight == w0) & (K.cand == "stack") & (K.cmp == "c vs a")]
     ceil = float(-r["mean_%"].iloc[0]) if len(r) else np.nan
-    ctx = {f"{p_}_{c_}": float(-K[(K.period == p_) & (K.target == "y8") & (K.weight == "timse") & (K.cand == "stack") &
+    ctx = {f"{p_}_{c_}": float(-K[(K.period == p_) & (K.target == tgt0) & (K.weight == w0) & (K.cand == "stack") &
                                   (K.cmp == f"{c_} vs a")]["mean_%"].iloc[0])
            for p_ in ("test", "recent") for c_ in ("c_icme", "c_shift")}
     go = bool(np.isfinite(ceil) and ceil >= CEILING_MIN)
-    dec = {"ceiling_recent_stack_y8_timse_%": ceil, "ci_%": [float(-r["hi_%"].iloc[0]), float(-r["lo_%"].iloc[0])] if len(r) else None,
+    dec = {"target": tgt0, "weight": w0, "ceiling_recent_stack_%": ceil, "ci_%": [float(-r["hi_%"].iloc[0]), float(-r["lo_%"].iloc[0])] if len(r) else None,
            "threshold_%": CEILING_MIN, "e2": "go" if go else "close", "list": meta, "after_h": AFTER_H,
            "label_end": cov_end.isoformat(), "context_ceilings_%": ctx, "shift_days": SHIFT_D,
-           "ceiling_test_stack_y8_timse_%": float(-K[(K.period == "test") & (K.target == "y8") & (K.weight == "timse") &
+           "ceiling_test_stack_%": float(-K[(K.period == "test") & (K.target == tgt0) & (K.weight == w0) &
                                                       (K.cand == "stack") & (K.cmp == "c vs a")]["mean_%"].iloc[0])}
     (out / "e1_decision.json").write_text(json.dumps(dec, indent=1, default=str))
-    print(f"\nE1 rule (fixed before the numbers): ceiling 2025-07 -> (stack, y8, timse, mean over blocks of 1 - c/a) "
+    print(f"\nE1 (informative since the re-plan of 25 Nov; the 3 % line of 19 Nov is kept as written): ceiling "
+          f"2025-07 -> (stack, {tgt0}, {w0}, mean over blocks of 1 - c/a) "
           f"{ceil:.2f} % [{dec['ci_%'][0]:.2f}, {dec['ci_%'][1]:.2f}] vs {CEILING_MIN} %  ->  "
-          f"{'E2 GO' if go else 'CLOSE (no E2 / E3)'}; test {dec['ceiling_test_stack_y8_timse_%']:.2f} % "
+          f"{'>= 3 %' if go else '< 3 %'}; test {dec['ceiling_test_stack_%']:.2f} % "
           f"(expectation written before: 3-8 %, in 2025-11 and 2026-02)")
     print(f"context (not in the rule): ceiling without the 48 h tail recent {ctx['recent_c_icme']:.2f} % / test "
           f"{ctx['test_c_icme']:.2f} %; perfect on as many ordinary hours (mask + {SHIFT_D} d) recent "
@@ -299,6 +301,8 @@ def main():
     ap.add_argument("--only", default="e1", help="fetch | e1")
     ap.add_argument("--refresh", action="store_true", help="download the list again")
     ap.add_argument("--out", default=str(RESULTS / "phase_e"))
+    ap.add_argument("--target", default="y0", choices=["y0", "y8"], help="headline target (official: status 0)")
+    ap.add_argument("--weight", default="pct", help="headline weight (pct = the published scorer)")
     a = ap.parse_args()
     ev, meta = fetch(DATA / "icme", a.refresh)
     print(f"R&C list: {meta['n_events']} events, revised {meta.get('revised')}, fetched {meta['fetched_utc']}, "
@@ -310,7 +314,7 @@ def main():
         out.mkdir(parents=True, exist_ok=True)
         pd.set_option("display.width", 240)
         pd.set_option("display.max_rows", 500)
-        e1(PC.setup(), out, ev, meta)
+        e1(PC.setup(), out, ev, meta, a.target, a.weight)
         print("\n->", out)
 
 

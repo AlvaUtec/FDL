@@ -53,7 +53,7 @@ from swp.runs import load_cfg, run_dir  # noqa: E402
 
 H = 72
 ACTIVE = "avg_r26"
-WEIGHTS = ("timse", "v", "v2")
+WEIGHTS = ("pct", "timse", "v", "v2")       # M1 (25 Nov): pct = the published scorer; the rest as on 13-19 Nov
 CENTER = 400.0
 GRID_A = np.arange(-80.0, 30.01, 1.0)
 GRID_B = np.round(np.arange(0.50, 1.301, 0.01), 2)

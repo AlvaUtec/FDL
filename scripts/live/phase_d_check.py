@@ -194,7 +194,7 @@ def d2(S, out):
         ok3 = rule_d2_recent(K)
         PC.show(C, "recent", ["mix", "mix4"])
         print(K[K.period == "recent"].round(2).to_string(index=False))
-        print(f"RULE D2 (3) 2025-07 ->: {PC.HEAD_T} {fmt(row(K, 'recent', PC.HEAD_T, PC.HEAD_W, 'mix4', 'mix'))}; {" / ".join(t + " " + w for t, w in PC.ALT)} <= +0.2 % "
+        print(f"RULE D2 (3) 2025-07 ->: {PC.HEAD_T} {fmt(row(K, 'recent', PC.HEAD_T, PC.HEAD_W, 'mix4', 'mix'))}; {PC.ALT_LABEL} <= +0.2 % "
               f"-> {P_(ok3)}")
     else:
         print("RULE D2 (3): 2025-07 -> NOT computed (the rule looks at it only after validation and test pass)")
@@ -396,7 +396,7 @@ def d3(S, out, cand):
         show_bins(B, "recent")
         print(K[K.period == "recent"].round(2).to_string(index=False))
         print(f"RULE D3, {chosen} vs {cand}: (b) 2025-07 -> {PC.HEAD_T} {fmt(row(K, 'recent', PC.HEAD_T, PC.HEAD_W, chosen, cand))} -> {P_(ok_b)} | "
-              f"(c) {" / ".join(t + " " + w for t, w in PC.ALT)} <= +0.2 % -> {P_(ok_c)}")
+              f"(c) {PC.ALT_LABEL} <= +0.2 % -> {P_(ok_c)}")
     else:
         print("RULE D3 (b), (c): 2025-07 -> NOT computed (no map passed (a) on test)")
     passed = bool(chosen and ok_b and ok_c)

@@ -60,6 +60,7 @@ WEIGHTS = ("pct", "timse", "v", "v2")       # M1 (25 Nov): pct = the published s
 HEAD_W = OFFICIAL_WEIGHT
 HEAD_T = "y0" if HEAD_W == "pct" else "y8"
 ALT = (("y8", "pct"), ("y0", "timse")) if HEAD_W == "pct" else (("y0", "timse"), ("y8", "v"), ("y8", "v2"))
+ALT_LABEL = " / ".join(f"{t} {w}" for t, w in ALT)
 CENTER = 400.0
 GRID_A = np.arange(-80.0, 30.01, 1.0)
 GRID_B = np.round(np.arange(0.50, 1.301, 0.01), 2)

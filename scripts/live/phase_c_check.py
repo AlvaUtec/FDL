@@ -46,7 +46,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import mix_check as MC  # noqa: E402
 from avg_deep import apply_gate, fit_gate, sysw, targets  # noqa: E402
-from official_check import ALT, HEAD_T, HEAD_W, WEIGHTS, block_stats, fit_calib, paired  # noqa: E402
+from official_check import ALT, ALT_LABEL, HEAD_T, HEAD_W, WEIGHTS, block_stats, fit_calib, paired  # noqa: E402
 
 from swp.features import dataset as D  # noqa: E402
 from swp.live import blend as BL  # noqa: E402
@@ -260,7 +260,7 @@ def c2(S, out, variants=None, tag="c2"):
                                  "better": r["better"]}
         P_ = lambda x: "PASS" if x else "fail"  # noqa: E731
         print(f"RULE C2, {name} vs mix: (main) 2025-07 -> {HEAD_T} {r['mean_%']:+.2f} % [{r['lo_%']:+.2f}, {r['hi_%']:+.2f}] "
-              f"{r['better']} {P_(m1)} | (robust) {" / ".join(t + " " + w for t, w in ALT)} {P_(m2)}  ->  "
+              f"{r['better']} {P_(m1)} | (robust) {ALT_LABEL} {P_(m2)}  ->  "
               f"{name + ' PASSES rule C2' if m1 and m2 else name + ' does NOT replace the mix'}")
     for name in variants:
         if name not in have:

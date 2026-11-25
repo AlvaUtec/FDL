@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 H = 72
 
 
-def _slice(script, start, end, pre="import numpy as np\nimport pandas as pd\nfrom swp.live import blend as BL\nH = 72\nimport types\nPC = types.SimpleNamespace(HEAD_T='y8', HEAD_W='timse', ALT=(('y0', 'timse'), ('y8', 'v'), ('y8', 'v2')))\n"):
+def _slice(script, start, end, pre="import numpy as np\nimport pandas as pd\nfrom swp.live import blend as BL\nH = 72\nimport types\nPC = types.SimpleNamespace(HEAD_T='y8', HEAD_W='timse', ALT=(('y0', 'timse'), ('y8', 'v'), ('y8', 'v2')), ALT_LABEL='y0 / v / v2')\n"):
     src = (ROOT / "scripts" / "live" / script).read_text()
     ns = {}
     exec(pre + src[src.index(start):src.index(end)], ns)

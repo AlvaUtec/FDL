@@ -61,3 +61,23 @@ def test_features_values_and_no_arrival():
 
 def test_bad_records_never_raise():
     assert C.parse_enlil(None) == [] and C.parse_enlil([{}, {"modelCompletionTime": "x", "cmeInputs": [{}]}, 3]) == []
+
+
+def test_expert_moves_up_only_and_is_identity_without_arrivals():
+    runs = C.parse_enlil([_run(1, 0, 40, speed=1000.0), _run(2, 1, 44, ("d",), speed=600.0, gb=True)])
+    rule = {"sigma": 18.0, "a": 30.0, "b": 0.45, "gb_weight": 0.0, "lambda": [0.0, 0.5, 1.0], "margin_h": 0.0}
+    t0 = T + 10 * H
+    y = np.full(72, 450.0)
+    y[40:] = 900.0                                                 # already above the expected CME speed
+    out, info = C.expert(y, t0, runs, rule)
+    amp = 30.0 * 1000.0 ** 0.45
+    assert np.all(out[:24] == y[:24])                              # lambda 0 in the first band
+    assert np.isclose(out[29], 450.0 + 0.5 * 1.0 * (amp - 450.0))  # lead 30: at the arrival, band 2; glancing run ignored
+    assert np.all(out[40:] == 900.0) and np.all(out >= y) and len(info["arrivals"]) == 2
+    same, info0 = C.expert(y, T - 500 * H, runs, rule)
+    assert np.array_equal(same, y) and info0["arrivals"] == [] and info0["max_shift_kms"] == 0.0
+    both = C.expert(y, t0, runs, {**rule, "gb_weight": 1.0, "lambda": [1, 1, 1]})[0]
+    S, A = C.expert_terms(t0, C.active(t0, runs, 0.0), {**rule, "gb_weight": 1.0})
+    assert S.max() > 1 and np.all(both <= np.maximum(y, A) + 1e-9)  # overlapping arrivals never overshoot
+    const = C.expert(y, t0, runs, {**rule, "const": 520.0, "lambda": [1, 1, 1]})[0]
+    assert np.isclose(const[29], 520.0)

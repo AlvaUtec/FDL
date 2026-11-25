@@ -131,4 +131,42 @@ def features(t0_ns, runs, H=72, sigmas=SIGMAS, margin_h=MARGIN_H):
     return out, act
 
 
+def expert_terms(t0_ns, act, rule, H=72):
+    """(S, A): per lead, the total kernel weight of the active arrivals (glancing blows / minor impacts weighted by
+    rule["gb_weight"]) and the kernel-weighted mean of their expected speed at L1 (rule["a"] * v_cone ** rule["b"],
+    or rule["const"] when the fit on speed was not usable). Zeros without arrivals."""
+    S, A = np.zeros(H), np.zeros(H)
+    if not act:
+        return S, A
+    v = np.asarray([a["v"] for a in act], np.float64)
+    amp = np.full(len(act), float(rule["const"])) if rule.get("const") is not None else float(rule["a"]) * v ** float(rule["b"])
+    w = np.asarray([float(rule.get("gb_weight", 1.0)) if (a["gb"] or a["minor"]) else 1.0 for a in act], np.float64)
+    w = np.where(np.isfinite(amp), w, 0.0)
+    K = kernel(lead_offsets(t0_ns, act, H), float(rule["sigma"])) * w[:, None]
+    S = K.sum(0)
+    A = np.divide((K * np.nan_to_num(amp)[:, None]).sum(0), S, out=np.zeros(H), where=S > 0)
+    return S, A
+
+
+def apply_expert(y, S, A, lam):
+    """y + lambda * min(S, 1) * max(A - y, 0): the forecast moves towards the expected CME speed, never down, by
+    the kernel weight (capped at 1 when arrivals overlap). y, S, A: (..., H); lam: (H,) per lead."""
+    y = np.asarray(y, np.float64)
+    return y + np.asarray(lam, np.float64) * np.minimum(S, 1.0) * np.maximum(A - y, 0.0)
+
+
+def expert(y, t0_ns, runs, rule, H=72, bands=((1, 24), (25, 48), (49, 72))):
+    """The CME expert of one forecast (what the live code calls). rule: {"sigma", "a", "b" | "const", "gb_weight",
+    "lambda": [per band], "margin_h"}. -> (y', info for diag)."""
+    act = active(t0_ns, runs, float(rule.get("margin_h", MARGIN_H)), H, float(rule["sigma"]))
+    S, A = expert_terms(t0_ns, act, rule, H)
+    lam = np.zeros(H)
+    for (lo, hi), l in zip(bands, rule["lambda"]):
+        lam[lo - 1:hi] = float(l)
+    out = apply_expert(y, S, A, lam)
+    return out, {"arrivals": [{"id": a["id"], "arrival_ns": int(a["arrival"]), "v": a["v"], "gb": a["gb"],
+                               "minor": a["minor"]} for a in act],
+                 "max_shift_kms": float(np.max(out - np.asarray(y, np.float64))) if H else 0.0}
+
+
 FEATURE_NAMES = tuple(f"{p}{int(s)}" for s in SIGMAS for p in ("k", "kv", "kd")) + ("dt", "n", "vmax", "kp")

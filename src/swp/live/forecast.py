@@ -197,6 +197,24 @@ def image_part(bundle, sysd, frame, t0, diag, table_fn, extra_tables=None):
     return rb, np.asarray(p, np.float64)[0], np.asarray(e, np.float64)[0]
 
 
+def cme_step(y, t0, rule, source, archive, get, bands):
+    """The CME expert of phase E on one forecast -> (y', report for diag). Live: one DONKI call through `get`
+    (recorded / replayed by the parity tool like every other URL); archive: the runs given in archive["enlil"]."""
+    from . import cme as CME
+    from . import donki as DK
+    if source == "archive":
+        if (archive or {}).get("enlil") is None:
+            raise KeyError("archive['enlil'] missing (runs of swp.live.cme.parse_enlil)")
+        runs, rep = archive["enlil"], {"source": "archive"}
+    else:
+        net = {**DK.NET, **(rule.get("net") or {})}
+        g = get if get is not default_get else (lambda u: default_get(u, timeout=net["timeout_s"], tries=net["tries"]))
+        recs, rep = DK.fetch_enlil(t0, g, float(rule.get("window_d", CME.WINDOW_D)))
+        runs = CME.parse_enlil(recs)
+    out, info = CME.expert(y, int(pd.Timestamp(t0).value), runs, rule, H, bands)
+    return out, {**rep, "n_runs": len(runs), **info}
+
+
 def persistence(frame, t0, max_age_h=72):
     if frame is None:
         return None
@@ -204,6 +222,17 @@ def persistence(frame, t0, max_age_h=72):
     if not len(v) or (t0 - v.index[-1]) > pd.Timedelta(hours=max_age_h):
         return None
     return np.full(H, float(v.iloc[-1]))
+
+
+def archive_enlil(data_root):
+    """The WSA-ENLIL runs of the local download (scripts/live/donki_fetch.py --what lists) for source='archive'."""
+    from . import cme as CME
+    recs = []
+    for f in sorted((Path(data_root) / "donki" / "raw" / "enlil").glob("*.json")):
+        recs += json.loads(f.read_bytes())
+    if not recs:
+        raise FileNotFoundError(f"no WSA-ENLIL lists under {Path(data_root) / 'donki'}")
+    return CME.parse_enlil(recs)
 
 
 def merge_rules(rules, override):
@@ -349,6 +378,17 @@ def forecast(t0, bundle, work_dir, source="live", archive=None, ace_rule="live",
                 if rules.get("qmap"):                   # phase D (D3): monotone map of the output per lead band
                     y = BL.qmap(y, rules["qmap"], H, bands)
                     level += " + qmap"
+                if rules.get("cme") and name in rules["cme"].get("systems", ["cand"]):
+                    # phase E (L1): CME expert from the WSA-ENLIL runs of DONKI known at t0. Any problem (download,
+                    # format, non-finite result) -> the forecast stays exactly as it is and the error goes to diag.
+                    try:
+                        y_cme, rep = cme_step(y, t0, rules["cme"], source, archive, get, bands)
+                        if not np.isfinite(y_cme).all():
+                            raise ValueError("non-finite values after the CME expert")
+                        y, diag["cme"] = y_cme, rep
+                        level += " + cme"
+                    except Exception as e2:  # noqa: BLE001
+                        err("cme", e2)
         except Exception as e:  # noqa: BLE001
             err("images", e)
         if y is None:
@@ -409,6 +449,7 @@ def main(argv=None):
         cfg = b.cfg(b.systems["cand"]["ensemble"])
         acfg = b.cfg(b.systems["cand"]["image_ridge"])["aia"]
         archive = {"frame": load_frame(cfg["data"]),
+                   "enlil": archive_enlil(DATA) if b.rules.get("cme") else None,
                    "table": AIA.load_table(DATA / acfg.get("dir", "ch_features"), acfg.get("drop_bad_quality", True)),
                    "extra": {e["dir"]: AIA.load_table(DATA / e["dir"], acfg.get("drop_bad_quality", True))
                              for e in acfg.get("extra") or []}}

@@ -73,12 +73,25 @@ def main():
         offs.append(BL.regime(bl, p, e, BL.per_lead(lam, 72, bands)))
     off = BL.calibrate(np.mean(offs, axis=0), b.rules.get("calib"), 72, bands)   # 18 Nov: rules calib, if any
     off = BL.qmap(off, b.rules.get("qmap"), 72, bands)                           # phase D: rules qmap, if any
+    enlil = None
+    if b.rules.get("cme"):                              # phase E: the CME expert, as phase_e_l1.py builds it
+        from phase_e_l1 import terms
+        from swp.live import cme as CME
+        from swp.live.forecast import archive_enlil
+        rule = b.rules["cme"]
+        enlil = archive_enlil(DATA)
+        Sx, Ax = terms(t0s, enlil, rule, float(rule.get("margin_h", CME.MARGIN_H)))
+        lam = np.repeat(np.asarray(rule["lambda"], float), [hi - lo + 1 for lo, hi in bands])
+        off = CME.apply_expert(off, Sx, Ax, lam)
+        print(f"offline reference + cme: {json.dumps(rule)}; issue times with an active arrival "
+              f"{int((Sx.max(1) > 0).sum())}/{len(t0s)}, largest shift {np.nanmax(off - np.mean(offs, axis=0)):.1f} km/s", flush=True)
     print("offline reference: " + "; ".join(
         f"{m['ensemble']} {'stack ' + json.dumps(m['stack']['weights']) if m.get('stack') else 'blend w ' + json.dumps(m['w_ensemble'])}"
-        for m in members) + ("; + calib" if b.rules.get("calib") else "") + ("; + qmap" if b.rules.get("qmap") else ""), flush=True)
+        for m in members) + ("; + calib" if b.rules.get("calib") else "") + ("; + qmap" if b.rules.get("qmap") else "")
+        + ("; + cme" if b.rules.get("cme") else ""), flush=True)
     print(f"replay of {len(t0s)} {a.split} issue times, ACE rule '{a.ace_rule}', bundle {a.bundle}", flush=True)
     t = time.time()
-    archive = {"frame": load_frame(cA["data"]),
+    archive = {"frame": load_frame(cA["data"]), "enlil": enlil,
                "table": AIA.load_table(DATA / cB["aia"].get("dir", "ch_features"), cB["aia"].get("drop_bad_quality", True)),
                "extra": {e["dir"]: AIA.load_table(DATA / e["dir"], cB["aia"].get("drop_bad_quality", True))
                          for e in cB["aia"].get("extra") or []}}       # 9 Nov: DINO table of the image run

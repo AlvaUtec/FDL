@@ -141,6 +141,21 @@ def add_stack(systems, choices, n_bands=3):
     return systems
 
 
+def read_cme(path, n_bands=3):
+    """rules["cme"] from l1_<base>_decision.json of phase_e_l1.py (key "cme"; absent when rule L1 did not pass)."""
+    c = json.load(open(path)).get("cme")
+    if not c:
+        raise SystemExit(f"--cme {path}: no \"cme\" entry (rule L1 did not pass?)")
+    amp_ok = c.get("const") is not None or (c.get("a") is not None and c.get("b") is not None)
+    if not (amp_ok and len(c.get("lambda", [])) == n_bands and all(0 <= float(x) <= 1 for x in c["lambda"])
+            and float(c.get("sigma", 0)) > 0 and float(c.get("margin_h", -1)) >= 0):
+        raise SystemExit(f"--cme {path}: needs sigma > 0, margin_h >= 0, a and b (or const) and {n_bands} lambdas in [0, 1]")
+    out = {"sigma": float(c["sigma"]), "gb_weight": float(c.get("gb_weight", 1.0)), "margin_h": float(c["margin_h"]),
+           "lambda": [float(x) for x in c["lambda"]], "systems": ["cand"], "window_d": 10.0}
+    out.update({"const": float(c["const"])} if c.get("const") is not None else {"a": float(c["a"]), "b": float(c["b"])})
+    return out
+
+
 def read_qmap(path, n_bands=3):
     """rules["qmap"] from the decision file of phase_d_check.py (key "qmap"; absent when D3 did not pass)."""
     q = json.load(open(path)).get("qmap")
@@ -268,6 +283,8 @@ def main():
                          "(only with a *_stack set, so the set name says what the bundle is)")
     ap.add_argument("--qmap", default=None,
                     help="d3_<cand>_decision.json of phase_d_check.py: its \"qmap\" goes into the bundle rules")
+    ap.add_argument("--cme", default=None,
+                    help="l1_<base>_decision.json of phase_e_l1.py: its \"cme\" goes into the bundle rules (phase E, L1)")
     ap.add_argument("--dino-repo", default=None, help="DINOv2 hub code (default: torch hub cache)")
     ap.add_argument("--dino-weights", default=None, help="dinov2_vits14_pretrain.pth (default: torch hub cache)")
     ap.add_argument("--dino-pca", default=str(RESULTS / "dino" / "pca.npz"))
@@ -357,6 +374,9 @@ def main():
     if a.qmap:
         rules["qmap"] = read_qmap(a.qmap, len(rules["bands"]))
         print("rules qmap:", rules["qmap"])
+    if a.cme:
+        rules["cme"] = read_cme(a.cme, len(rules["bands"]))
+        print("rules cme:", rules["cme"])
     cand = {"created_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "systems": systems, "default_system": "cand", "rules": rules, "set": a.set}
     json.dump(cand, open(out / "candidate.json", "w"), indent=1)

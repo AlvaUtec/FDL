@@ -207,8 +207,14 @@ def build(frame, cfg, positions=None):
         from . import solar_cycle
         Xc, nc, extra["solar_cycle"] = solar_cycle.build_features(t0.asi8, cfg["solar_cycle"], DATA)
         X, names = np.concatenate([X, Xc], axis=1), names + nc
+    if cfg.get("cme"):                             # optional CME features (phase E: WSA-ENLIL runs of DONKI)
+        from ..paths import DATA
+        from . import cme as cme_feat
+        Xe, ne, extra["cme"] = cme_feat.build_features(t0.asi8, cfg["cme"], DATA, runs=cfg["cme"].get("_runs"))
+        X, names = np.concatenate([X, Xe], axis=1), names + ne
     if frame.attrs.get("omni_calibration"):
         extra["omni_calibration"] = frame.attrs["omni_calibration"]
+    cfg = {k: ({kk: vv for kk, vv in v.items() if kk != "_runs"} if k == "cme" else v) for k, v in cfg.items()}
     meta = {"feature_names": names, "channels": CHANNELS, "frame_start": str(frame.index[0]),
             "n_hours": T, "horizon_h": H, "availability_lag_h": lag,
             "split_codes": SPLIT_CODES, "config": cfg, **extra}

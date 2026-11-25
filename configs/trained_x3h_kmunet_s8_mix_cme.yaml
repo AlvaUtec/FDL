@@ -1,0 +1,100 @@
+# Phase E (25 Nov), level L3 (ensembles, image Ridge) / L2 (regime of the image runs): x3h_kmunet_s8_mix with the CME features
+# of swp.features.cme (WSA-ENLIL runs of DONKI as known at t0; zeros and cme_era = 0 before 2013-01-01).
+# Only run_name and the cme block change; the dataset is REBUILT (slurm/trained/submit_cme.sh).
+# Official score (18 Nov, claude/metrica_oficial_fdl.md, B1): x3h_kmunet_s8 retrained with the mixed loss
+# weight = (1 - 0.5) + 0.5 * w_TIMSE(y). The ranking metric is sqrt(RMSE * weighted RMSE) per lead, so the
+# pure TIMSE loss (upward bias) is no longer the target. Role: image Ridge + regime trained 2010-2016: only to choose w / lambda on validation 2017-2020 (the r26 Ridge is trained on those years), as x3h_kmunet_s8 did for the active system.
+# Only run_name and the loss change; data, features, splits and hyperparameters are those of x3h_kmunet_s8
+# (slurm/trained/submit_mix.sh links its dataset instead of rebuilding it).
+run_name: x3h_kmunet_s8_mix_cme
+data:
+  source: ace_rtsw                 # ace_rtsw (NOAA real-time = scored product) | ace_l2_hourly
+  l2_hourly_file: ace_l2_caltech_asc/processed/ACE_AllYears_HourlyCadence.h5
+  rtsw_dir: ace_rtsw_noaa
+  status_max: 8                    # keep status 1-8 rows (swp.data.ace_rtsw.parse_rtsw_file)
+
+dataset:
+  horizon_h: 72
+  availability_lag_h: 1            # row labelled t (start of hour) is usable from t+1h
+  issue_every_h: 1                 # one sample per hour (training AND stored predictions)
+  seq_hours: 168                   # CNN input window (7 days)
+  compression: true                # Exp X3h: SIR compression features (dataset.compression_features)
+
+splits:
+  train:   ["2010-06-01", "2016-12-31"]   # SDO era only, so both arms see the same samples
+  val:     ["2017-04-01", "2020-12-31"]
+  test:    ["2021-04-01", "2025-03-31"]   # same test blocks as v4_insitu
+  holdout: ["2025-07-01", null]
+
+aia:                               # coronal-hole features (src/swp/features/aia.py)
+  dir: ch_features                 # under $SWP_DATA (scripts/aia/extract_features.py)
+  extractors: [kmunet]
+  lags_days: [0, 1, 2, 3, 4, 5, 6, 27]
+  availability_min: 18             # T_OBS <= t0 - 18 min: live NRT latency ~16 min; images taken at HH:40
+  max_age_h: 14                    # 171 and HMI exist at 2 target times per day
+  magnetic: true                   # HMI-based features (mean B_r, flux imbalance) inside each mask
+  global: true                     # disk brightness, active-region proxy (ca_unc / vote_unc go with ca / vote)
+  drop_bad_quality: true
+
+cme:                               # CME features (src/swp/features/cme.py; $SWP_DATA/donki from donki_fetch.py)
+  dir: donki
+  start: "2013-01-01"              # before: DONKI did not show the runs yet (features 0, cme_era 0)
+  margin_h: 6                      # publication margin (phase_e_audit.py: p95 of the entry delay 9 h, capped at 6)
+  groups: [k, kv, rest]            # D-E4 ablation: [k] | [k, kv] | [k, kv, rest]
+
+timse_weight:                      # loss weights = official TIMSE on 90-day blocks
+  thresholds: unique
+  block_days: 90
+  issue_hours_utc: [0, 6, 12, 18]
+
+loss_weighting: mix
+loss_mix: 0.5                      # weight = (1 - loss_mix) + loss_mix * w_TIMSE(y)
+
+models_file: configs/tuned/v1_mse_best.yaml
+
+models:
+  ridge:
+    alphas: [0.1, 1, 10, 100, 1000, 10000, 100000]
+  xgb:
+    n_tasks: 8                     # Slurm array size; the 72 leads are split across tasks
+    n_estimators: 4000
+    learning_rate: 0.03
+    max_depth: 7
+    min_child_weight: 20
+    subsample: 0.8
+    colsample_bytree: 0.6
+    early_stopping_rounds: 150
+  nn:
+    seeds: [0, 1, 2, 3, 4]         # one Slurm array task per seed -> ensemble
+    epochs: 60
+    batch_size: 4096
+    lr: 0.002
+    weight_decay: 0.0001
+    patience: 8
+    hidden: 256
+    channels: 64
+    dropout: 0.1
+
+
+predict:
+  n_shards: 16                     # Slurm array size per model for the prediction jobs
+  nn_per_seed: true                # also write nn_seed<k> predictions (seed noise)
+
+evaluate:
+  issue_hours_utc: [0, 6, 12, 18]  # headline metrics at the Benchlab cadence
+  block_days: 90                   # TIMSE_90d and the paired comparison
+  paired_refs: [blend, ridge]      # every model is compared with these
+  report_holdout: false
+  speed_bins: [0, 350, 400, 450, 500, 550, 600, 700, 2000]
+  event_threshold_kms: 550         # fast-wind event detection (POD/FAR/HSS)
+  # approximate solar-cycle phases (SILSO), by calendar year
+  phases:
+    "C23 max":      [2000, 2002]
+    "C23 decline":  [2003, 2006]
+    "C23/24 min":   [2007, 2009]
+    "C24 rise":     [2010, 2011]
+    "C24 max":      [2012, 2014]
+    "C24 decline":  [2015, 2017]
+    "C24/25 min":   [2018, 2020]
+    "C25 rise":     [2021, 2022]
+    "C25 max":      [2023, 2026]

@@ -81,3 +81,42 @@ def test_expert_moves_up_only_and_is_identity_without_arrivals():
     assert S.max() > 1 and np.all(both <= np.maximum(y, A) + 1e-9)  # overlapping arrivals never overshoot
     const = C.expert(y, t0, runs, {**rule, "const": 520.0, "lambda": [1, 1, 1]})[0]
     assert np.isclose(const[29], 520.0)
+
+
+def test_model_features_match_the_live_function_and_respect_the_era():
+    from swp.features import cme as CF
+    runs = C.parse_enlil([_run(1, 0, 40, speed=1000.0), _run(2, 1, 44, ("d",), speed=600.0, gb=True)])
+    t0 = np.asarray([T - 400 * H, T + 10 * H, T + 10 * H], np.int64)
+    cfg = {"start": "2024-05-01", "margin_h": 0.0}
+    X, names, info = CF.build_features(t0, cfg, None, runs=runs)
+    assert names == CF.names_of() and X.shape == (3, len(names)) and len(names) == 3 * 3 * 12 + 4 + 1
+    assert not X[0, :-1].any() and X[0, -1] == 0.0                               # before the era: all 0, era 0
+    f, act = C.features(int(t0[1]), runs, margin_h=0.0)
+    assert np.isclose(X[1, names.index("cme_k18_+30")], f["k18"][29])
+    assert np.isclose(X[1, names.index("cme_kv18_+30")], f["kv18"][29] / 1000)
+    assert np.isclose(X[1, names.index("cme_kd12_+36")], f["kd12"][35])
+    assert X[1, names.index("cme_dt")] == 30.0 and X[1, names.index("cme_n")] == 2 and X[1, -1] == 1.0
+    assert np.array_equal(X[1], X[2]) and info["issue_times_with_signal"] == 2
+    Xk, nk, _ = CF.build_features(t0, {**cfg, "groups": ["k"]}, None, runs=runs)
+    assert len(nk) == 37 and np.array_equal(Xk[:, :36], X[:, :36])
+    quiet, _, _ = CF.build_features(np.asarray([T + 5000 * H]), cfg, None, runs=runs)
+    assert not quiet[0, :-1].any() and quiet[0, -1] == 1.0                       # in the era, no arrival: 0 and era 1
+
+
+def test_dataset_build_appends_the_cme_block():
+    import pandas as pd
+    import yaml
+    from pathlib import Path
+    from swp.features import cme as CF
+    from swp.features import dataset as D
+    cfg = yaml.safe_load(open(Path(__file__).resolve().parents[1] / "configs" / "trained_baselines.yaml"))
+    idx = pd.date_range("2024-01-01", periods=24 * 200, freq="1h", tz="UTC")
+    fr = pd.DataFrame({"V": 400.0, "N": 5.0, "T": 1e5, "Bt": 5.0, "Bz": 0.0}, index=idx).astype("float32")
+    runs = C.parse_enlil([_run(1, 0, 40, speed=1000.0)])
+    ds0, m0 = D.build(fr, cfg)
+    ds1, m1 = D.build(fr, {**cfg, "cme": {"start": "2013-01-01", "_runs": runs}})
+    n0 = len(m0["feature_names"])
+    assert m1["feature_names"][:n0] == m0["feature_names"] and m1["feature_names"][n0:] == CF.names_of()
+    assert np.array_equal(ds1["X_tab"][:, :n0], ds0["X_tab"], equal_nan=True) and "_runs" not in m1["config"]["cme"]
+    i = int(np.flatnonzero(ds1["t0"] == T + 10 * H)[0])
+    assert ds1["X_tab"][i, n0 + m1["feature_names"][n0:].index("cme_k18_+30")] == 1.0

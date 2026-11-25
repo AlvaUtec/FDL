@@ -136,7 +136,7 @@ def fmt(r):
 # ------------------------------------------------------------------------------------------------ rules
 def rule_d2_clean(K, cand="mix4", ref="mix"):
     """(1) validation and (2) test of rule D2. A missing row fails."""
-    v, t = row(K, "val", "y8", "timse", cand, ref), row(K, "test", "y8", "timse", cand, ref)
+    v, t = row(K, "val", PC.HEAD_T, PC.HEAD_W, cand, ref), row(K, "test", PC.HEAD_T, PC.HEAD_W, cand, ref)
     ok1 = v is not None and v["mean_%"] < 0 and v["hi_%"] < 0 and v["frac_better"] >= 0.6
     ok2 = t is not None and t["mean_%"] < 0 and t["hi_%"] < 0
     return bool(ok1), bool(ok2)
@@ -144,23 +144,21 @@ def rule_d2_clean(K, cand="mix4", ref="mix"):
 
 def rule_d2_recent(K, cand="mix4", ref="mix"):
     """(3) of rule D2: 2025-07 ->, y8 mean <= 0; y0 / v / v^2 not worse than +0.2 %."""
-    m = row(K, "recent", "y8", "timse", cand, ref)
-    cs = [row(K, "recent", "y0", "timse", cand, ref), row(K, "recent", "y8", "v", cand, ref),
-          row(K, "recent", "y8", "v2", cand, ref)]
+    m = row(K, "recent", PC.HEAD_T, PC.HEAD_W, cand, ref)
+    cs = [row(K, "recent", t_, w_, cand, ref) for t_, w_ in PC.ALT]
     return bool(m is not None and m["mean_%"] <= 0 and all(c is not None and c["mean_%"] <= 0.2 for c in cs))
 
 
 def rule_d3_test(K, cand, ref):
     """(a) of rule D3 (route A's): test, y8: mean < 0, CI upper bound < 0, >= 60 % of blocks."""
-    t = row(K, "test", "y8", "timse", cand, ref)
+    t = row(K, "test", PC.HEAD_T, PC.HEAD_W, cand, ref)
     return bool(t is not None and t["mean_%"] < 0 and t["hi_%"] < 0 and t["frac_better"] >= 0.6)
 
 
 def rule_d3_recent(K, cand, ref):
     """(b), (c) of rule D3: 2025-07 ->, y8: mean < 0 and >= 4/6 blocks; y0 / v / v^2 not worse than +0.2 %."""
-    m = row(K, "recent", "y8", "timse", cand, ref)
-    cs = [row(K, "recent", "y0", "timse", cand, ref), row(K, "recent", "y8", "v", cand, ref),
-          row(K, "recent", "y8", "v2", cand, ref)]
+    m = row(K, "recent", PC.HEAD_T, PC.HEAD_W, cand, ref)
+    cs = [row(K, "recent", t_, w_, cand, ref) for t_, w_ in PC.ALT]
     ok_b = m is not None and m["mean_%"] < 0 and m["frac_better"] >= 4 / 6 - 1e-9
     ok_c = all(c is not None and c["mean_%"] <= 0.2 for c in cs)
     return bool(ok_b), bool(ok_c)
@@ -189,14 +187,14 @@ def d2(S, out):
     for period in ("val", "test"):
         PC.show(C, period, names)
     print("\n== paired vs the mix, % change of the official score per 90-day block (- = better); validation and test")
-    print(K[(K.period != "recent") & (K.weight == "timse")].round(2).to_string(index=False))
+    print(K[(K.period != "recent") & (K.weight == PC.HEAD_W)].round(2).to_string(index=False))
     print(f"\nRULE D2, mix4 vs mix: (1) validation {fmt(row(K, 'val', 'y8', 'timse', 'mix4', 'mix'))} -> {P_(ok1)} | "
           f"(2) test {fmt(row(K, 'test', 'y8', 'timse', 'mix4', 'mix'))} -> {P_(ok2)}")
     if ok1 and ok2:
         ok3 = rule_d2_recent(K)
         PC.show(C, "recent", ["mix", "mix4"])
         print(K[K.period == "recent"].round(2).to_string(index=False))
-        print(f"RULE D2 (3) 2025-07 ->: y8 {fmt(row(K, 'recent', 'y8', 'timse', 'mix4', 'mix'))}; y0 / v / v2 <= +0.2 % "
+        print(f"RULE D2 (3) 2025-07 ->: {PC.HEAD_T} {fmt(row(K, 'recent', PC.HEAD_T, PC.HEAD_W, 'mix4', 'mix'))}; {" / ".join(t + " " + w for t, w in PC.ALT)} <= +0.2 % "
               f"-> {P_(ok3)}")
     else:
         print("RULE D2 (3): 2025-07 -> NOT computed (the rule looks at it only after validation and test pass)")
@@ -323,7 +321,7 @@ def show_bins(B, period):
         return
     order = [x[2] for x in SPEED_BINS]
     n = g.drop_duplicates("speed_kms").set_index("speed_kms").n_pairs.reindex(order)
-    print(f"\n-- {period}: RMSE (km/s) by observed speed, y8 (pairs per bin: {({k: int(v) for k, v in n.items()})})")
+    print(f"\n-- {period}: RMSE (km/s) by observed speed, {PC.HEAD_T} (pairs per bin: {({k: int(v) for k, v in n.items()})})")
     print(g.pivot_table(index="speed_kms", columns="cand", values="rmse", sort=False).reindex(order).round(1).to_string())
     print(f"-- {period}: bias (km/s) by observed speed")
     print(g.pivot_table(index="speed_kms", columns="cand", values="bias_kms", sort=False).reindex(order).round(1).to_string())
@@ -333,7 +331,7 @@ def d3(S, out, cand):
     print("\n" + "=" * 30 + f" D3: monotone map of the output on '{cand}', rule D3 " + "=" * 30)
     need = {"Wow": load_ow() if cand == "mix4" else None, "stack": load_stack() if cand == "stack" else None}
     Tv = S["per"]["val"]
-    Yv = S["Ys"]["y8"].reindex(Tv).to_numpy()
+    Yv = S["Ys"][PC.HEAD_T].reindex(Tv).to_numpy()
     Mv = build(S, "val", **need)
     Pv = Mv[cand]
     qm = fit_qmap(Pv, Yv)
@@ -358,7 +356,7 @@ def d3(S, out, cand):
         base = M[cand]
         P = {cand: base, **{k: f(base, M["p_regime"]) for k, f in variants.items()}}
         PC.score(period, P, S["Ys"], T, [(k, cand) for k in variants], rows, blocks, checks)
-        bins += speed_bins(period, P, S["Ys"]["y8"].reindex(T).to_numpy())
+        bins += speed_bins(period, P, S["Ys"][PC.HEAD_T].reindex(T).to_numpy())
     K = pd.DataFrame(checks)
     order = ["qmap"]
     if any(alpha) and alpha != [1.0] * len(alpha):       # alpha all 0 (identity) or all 1 (= qmap): nothing new
@@ -374,7 +372,7 @@ def d3(S, out, cand):
         base = M[cand]
         P = {cand: base, chosen: variants[chosen](base, M["p_regime"])}
         PC.score("recent", P, S["Ys"], T, [(chosen, cand)], rows, blocks, checks)
-        bins += speed_bins("recent", P, S["Ys"]["y8"].reindex(T).to_numpy())
+        bins += speed_bins("recent", P, S["Ys"][PC.HEAD_T].reindex(T).to_numpy())
     tag = f"d3_{cand}"
     C, K = PC.save(out, tag, rows, blocks, checks)
     B = pd.DataFrame(bins)
@@ -384,7 +382,7 @@ def d3(S, out, cand):
         show_bins(B, period)
     print("\n== paired vs the cand, % change of the official score per 90-day block (- = better); validation is where the "
           "maps were fitted (in-sample), test is (a) of the rule")
-    print(K[(K.period != "recent") & (K.weight == "timse")].round(2).to_string(index=False))
+    print(K[(K.period != "recent") & (K.weight == PC.HEAD_W)].round(2).to_string(index=False))
     for k in order:
         print(f"RULE D3 (a), {k} vs {cand}: test {fmt(row(K, 'test', 'y8', 'timse', k, cand))} -> {P_(a_ok[k])}")
     if "qmap_a" not in order:
@@ -397,8 +395,8 @@ def d3(S, out, cand):
         PC.show(C, "recent", [cand, chosen])
         show_bins(B, "recent")
         print(K[K.period == "recent"].round(2).to_string(index=False))
-        print(f"RULE D3, {chosen} vs {cand}: (b) 2025-07 -> y8 {fmt(row(K, 'recent', 'y8', 'timse', chosen, cand))} -> {P_(ok_b)} | "
-              f"(c) y0 / v / v2 <= +0.2 % -> {P_(ok_c)}")
+        print(f"RULE D3, {chosen} vs {cand}: (b) 2025-07 -> {PC.HEAD_T} {fmt(row(K, 'recent', PC.HEAD_T, PC.HEAD_W, chosen, cand))} -> {P_(ok_b)} | "
+              f"(c) {" / ".join(t + " " + w for t, w in PC.ALT)} <= +0.2 % -> {P_(ok_c)}")
     else:
         print("RULE D3 (b), (c): 2025-07 -> NOT computed (no map passed (a) on test)")
     passed = bool(chosen and ok_b and ok_c)

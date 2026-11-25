@@ -172,7 +172,7 @@ def test_mixed_loss_configs_differ_only_in_name_and_loss():
 def _rules():
     src = (ROOT / "scripts" / "live" / "mix_check.py").read_text()
     ns = {}
-    exec("import pandas as pd\n" + src[src.index("def rule_b3"):src.index("def main")], ns)
+    exec("import pandas as pd\nHEAD_T, HEAD_W, ALT = 'y8', 'timse', (('y0', 'timse'), ('y8', 'v'), ('y8', 'v2'))\n" + src[src.index("def rule_b3"):src.index("def main")], ns)
     return ns
 
 

@@ -45,7 +45,7 @@ from avg_deep import targets  # noqa: E402
 from final_compare import systems  # noqa: E402
 from x7_stress import load_preds  # noqa: E402
 
-from swp.eval.metrics import block_index, official_blocks, official_weights  # noqa: E402
+from swp.eval.metrics import OFFICIAL_WEIGHT, block_index, official_blocks, official_weights  # noqa: E402
 from swp.features import dataset as D  # noqa: E402
 from swp.live import blend as BL  # noqa: E402
 from swp.paths import RESULTS  # noqa: E402
@@ -54,6 +54,12 @@ from swp.runs import load_cfg, run_dir  # noqa: E402
 H = 72
 ACTIVE = "avg_r26"
 WEIGHTS = ("pct", "timse", "v", "v2")       # M1 (25 Nov): pct = the published scorer; the rest as on 13-19 Nov
+# Headline of every rule (M3, 25 Nov): status-0 targets and the published scorer. The robustness rows of the rules
+# ("not worse than +0.2 % with ...") become the other target and the old weight. SWP_OFFICIAL_WEIGHT=timse gives
+# back the rows of 13-19 Nov (y8 + timse; robustness y0, v, v2).
+HEAD_W = OFFICIAL_WEIGHT
+HEAD_T = "y0" if HEAD_W == "pct" else "y8"
+ALT = (("y8", "pct"), ("y0", "timse")) if HEAD_W == "pct" else (("y0", "timse"), ("y8", "v"), ("y8", "v2"))
 CENTER = 400.0
 GRID_A = np.arange(-80.0, 30.01, 1.0)
 GRID_B = np.round(np.arange(0.50, 1.301, 0.01), 2)

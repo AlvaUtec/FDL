@@ -26,7 +26,7 @@ DEC = _load("phase_c_decide")
 def _rule_c2():
     src = (ROOT / "scripts" / "live" / "phase_c_check.py").read_text()
     ns = {}
-    exec("import pandas as pd\n" + src[src.index("def rule_c2"):src.index("def c2(")], ns)
+    exec("import pandas as pd\nHEAD_T, HEAD_W, ALT = 'y8', 'timse', (('y0', 'timse'), ('y8', 'v'), ('y8', 'v2'))\n" + src[src.index("def rule_c2"):src.index("def c2(")], ns)
     return ns["rule_c2"]
 
 
@@ -245,12 +245,13 @@ def test_extra_rule_and_helpers():
     rec[0, :10] = np.nan
     y = PX.with_rec(mix, rec, [0.1, 0.2, 0.0])
     assert (y[0, :10] == 500).all() and np.allclose(y[1, :24], 480) and np.allclose(y[:, 24:48], 460) and (y[:, 48:] == 500).all()
+    ht, hw, at = PX.PC.HEAD_T, PX.PC.HEAD_W, PX.PC.ALT[0][0]        # M3: the rule rows follow the headline (y0, pct)
     cols = ("period", "target", "weight", "cand", "ref", "mean_%", "hi_%", "frac_better")
-    good = [("val", "y8", "timse", "rec", "mix", -0.8, -0.2, 0.7), ("test", "y8", "timse", "rec", "mix", -0.5, 0.2, 0.5),
-            ("recent", "y8", "timse", "rec", "mix", -1.2, 0.5, 0.5), ("recent", "y0", "timse", "rec", "mix", 0.0, 0.5, 0.5)]
+    good = [("val", ht, hw, "rec", "mix", -0.8, -0.2, 0.7), ("test", ht, hw, "rec", "mix", -0.5, 0.2, 0.5),
+            ("recent", ht, hw, "rec", "mix", -1.2, 0.5, 0.5), ("recent", at, hw, "rec", "mix", 0.0, 0.5, 0.5)]
     K = pd.DataFrame([dict(zip(cols, r)) for r in good])
     assert PX.live_rule(K, "rec") == (True, True, True, True)
     small = list(good)
-    small[2] = ("recent", "y8", "timse", "rec", "mix", -0.9, 0.5, 0.5)            # less than 1 % on 2025-07 ->
+    small[2] = ("recent", ht, hw, "rec", "mix", -0.9, 0.5, 0.5)            # less than 1 % on 2025-07 ->
     assert PX.live_rule(pd.DataFrame([dict(zip(cols, r)) for r in small]), "rec") == (True, True, False, True)
     assert PX.live_rule(K, "stack") == (False, False, False, False)               # no rows: never passes

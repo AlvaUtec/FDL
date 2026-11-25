@@ -46,7 +46,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import mix_check as MC  # noqa: E402
 from avg_deep import apply_gate, fit_gate, sysw, targets  # noqa: E402
-from official_check import WEIGHTS, block_stats, fit_calib, paired  # noqa: E402
+from official_check import ALT, HEAD_T, HEAD_W, WEIGHTS, block_stats, fit_calib, paired  # noqa: E402
 
 from swp.features import dataset as D  # noqa: E402
 from swp.live import blend as BL  # noqa: E402
@@ -122,7 +122,7 @@ def score(period, P, Ys, T, pairs, rows, blocks, checks, extra=None):
                                    **paired(tabs[(tgt, wname, k)].score, tabs[(tgt, wname, r)].score), **(extra or {})})
 
 
-def show(C, period, cands=None, tgt="y8", wname="timse", extra=""):
+def show(C, period, cands=None, tgt=HEAD_T, wname=HEAD_W, extra=""):
     g = C[(C.period == period) & (C.target == tgt) & (C.weight == wname)]
     if cands:
         g = g[g.cand.isin(cands)]
@@ -169,8 +169,8 @@ def c1(S, out):
     C, K = save(out, "c1", rows, blocks, checks)
     for period in ("test", "recent"):
         for tgt in ("y8", "y0"):
-            g = C[(C.period == period) & (C.target == tgt) & (C.weight == "timse")]
-            print(f"\n== {period}: {LABEL[period]}; {tgt}, TIMSE weight (score = official, lower is better)")
+            g = C[(C.period == period) & (C.target == tgt) & (C.weight == HEAD_W)]
+            print(f"\n== {period}: {LABEL[period]}; {tgt}, weight {HEAD_W} (score = official, lower is better)")
             for name in ("persistence", "recurrence27", "climatology"):
                 t = g[g.table == name].set_index("cand")
                 print(f"-- with {name} ({int(t.n_pairs.iloc[0])} pairs, {int(t.n_blocks.iloc[0])} blocks):")
@@ -178,9 +178,9 @@ def c1(S, out):
     k = K[K.ref != "cur"].drop(columns=["table"])
     print("\n== paired vs each baseline, % change of the official score per 90-day block (- = better than the baseline); "
           "TIMSE weight")
-    print(k[k.weight == "timse"].round(2).to_string(index=False))
+    print(k[k.weight == HEAD_W].round(2).to_string(index=False))
     print("\n== the same with the v and v^2 weights (mean % per block, y8)")
-    print(k[(k.weight != "timse") & (k.target == "y8")].pivot_table(index=["period", "cand", "ref"], columns="weight",
+    print(k[(k.weight != HEAD_W) & (k.target == HEAD_T)].pivot_table(index=["period", "cand", "ref"], columns="weight",
                                                                     values="mean_%").round(2).to_string())
 
 
@@ -191,8 +191,8 @@ def rule_c2(K, cand, ref="mix", period="recent"):
     def get(tgt, w):
         r = K[(K.period == period) & (K.target == tgt) & (K.weight == w) & (K.cand == cand) & (K.ref == ref)]
         return r.iloc[0] if len(r) else None
-    m = get("y8", "timse")
-    cs = [get("y0", "timse"), get("y8", "v"), get("y8", "v2")]
+    m = get(HEAD_T, HEAD_W)
+    cs = [get(t, w) for t, w in ALT]
     ok1 = m is not None and m["mean_%"] < 0 and m["hi_%"] < 0 and m["frac_better"] >= 4 / 6 - 1e-9
     ok2 = all(c is not None and c["mean_%"] <= 0.2 for c in cs)
     return bool(ok1), bool(ok2)
@@ -202,9 +202,9 @@ def c2(S, out, variants=None, tag="c2"):
     variants = variants or DEFAULT_VARIANTS.split(",")
     print("\n" + "=" * 30 + " C2 / C4.3: image part of the mix (rule C2) " + "=" * 30)
     Tv = S["per"]["val"]
-    Yv = S["Ys"]["y8"].reindex(Tv).to_numpy()
-    calib = fit_calib(block_stats(Yv, MC.avg(ENS_M, IMG_VAL_M, Tv, S["Wmix"]), Tv, "timse"))
-    print(f"calibration fitted on validation on the mix (y8, TIMSE weight; informative): {calib}")
+    Yv = S["Ys"][HEAD_T].reindex(Tv).to_numpy()
+    calib = fit_calib(block_stats(Yv, MC.avg(ENS_M, IMG_VAL_M, Tv, S["Wmix"]), Tv, HEAD_W))
+    print(f"calibration fitted on validation on the mix ({HEAD_T}, weight {HEAD_W}; informative): {calib}")
     rows, blocks, checks, have = [], [], [], {}
     for period, key in (("recent", "recent"), ("test_insample", "test")):
         T = S["per"][key]
@@ -224,8 +224,8 @@ def c2(S, out, variants=None, tag="c2"):
             except (FileNotFoundError, OSError):
                 pass
         names = [n for n in variants if n in P]
-        y8 = S["Ys"]["y8"].reindex(T).to_numpy()
-        print(f"  {period}: y8 pairs scored: cur + mix {n_pairs({'cur': P['cur'], 'mix': P['mix']}, y8)}; "
+        y8 = S["Ys"][HEAD_T].reindex(T).to_numpy()
+        print(f"  {period}: {HEAD_T} pairs scored: cur + mix {n_pairs({'cur': P['cur'], 'mix': P['mix']}, y8)}; "
               + "; ".join(f"with {n} {n_pairs({'cur': P['cur'], 'mix': P['mix'], n: P[n]}, y8)}" for n in names)
               + "  (fewer pairs with a variant = predictions missing for some issue times)")
         # every variant against the mix on the pairs the two share (a variant with missing rows cannot shrink the others)
@@ -244,23 +244,23 @@ def c2(S, out, variants=None, tag="c2"):
             g = C[(C.table == name)]
             show(g, period, ["cur", "mix", name, f"{name}+calib"], extra=f"; table of {name} ({img})")
         k = K[K.table == name]
-        print(f"\n-- paired, {name} ({img}); % change per 90-day block (- = cand better); recent / y8 / timse is the rule row")
+        print(f"\n-- paired, {name} ({img}); % change per 90-day block (- = cand better); recent / {HEAD_T} / {HEAD_W} is the rule row")
         print(k[k.ref != "cur"].drop(columns=["table"]).round(2).to_string(index=False))   # vs cur: in the CSV
         piv = pd.concat(blocks)
-        piv = piv[(piv.table == name) & (piv.period == "recent") & (piv.target == "y8") & (piv.weight == "timse")].pivot_table(
+        piv = piv[(piv.table == name) & (piv.period == "recent") & (piv.target == HEAD_T) & (piv.weight == HEAD_W)].pivot_table(
             index="block_start", columns="cand", values="score")
         piv[f"{name}_vs_mix_%"] = 100 * (piv[name] / piv["mix"] - 1)
-        print(f"-- 2025-07 ->, official score per 90-day block (y8, TIMSE weight), {name}:")
+        print(f"-- 2025-07 ->, official score per 90-day block ({HEAD_T}, weight {HEAD_W}), {name}:")
         print(piv[["cur", "mix", name, f"{name}_vs_mix_%"]].round(2).to_string())
         k1 = k.drop(columns=["table"])
         m1, m2 = rule_c2(k1, name)
-        r = k1[(k1.period == "recent") & (k1.target == "y8") & (k1.weight == "timse") & (k1.cand == name) & (k1.ref == "mix")].iloc[0]
+        r = k1[(k1.period == "recent") & (k1.target == HEAD_T) & (k1.weight == HEAD_W) & (k1.cand == name) & (k1.ref == "mix")].iloc[0]
         dec["variants"][name] = {"image": img, "main": m1, "robust": m2, "pass": bool(m1 and m2),
                                  "mean_%": float(r["mean_%"]), "lo_%": float(r["lo_%"]), "hi_%": float(r["hi_%"]),
                                  "better": r["better"]}
         P_ = lambda x: "PASS" if x else "fail"  # noqa: E731
-        print(f"RULE C2, {name} vs mix: (main) 2025-07 -> y8 {r['mean_%']:+.2f} % [{r['lo_%']:+.2f}, {r['hi_%']:+.2f}] "
-              f"{r['better']} {P_(m1)} | (robust) y0 / v / v2 {P_(m2)}  ->  "
+        print(f"RULE C2, {name} vs mix: (main) 2025-07 -> {HEAD_T} {r['mean_%']:+.2f} % [{r['lo_%']:+.2f}, {r['hi_%']:+.2f}] "
+              f"{r['better']} {P_(m1)} | (robust) {" / ".join(t + " " + w for t, w in ALT)} {P_(m2)}  ->  "
               f"{name + ' PASSES rule C2' if m1 and m2 else name + ' does NOT replace the mix'}")
     for name in variants:
         if name not in have:
@@ -283,7 +283,7 @@ def c4(S, out):
         A, B = (sysw(E[i], R, p, e, S["Wmix"][i]["w_ensemble"], S["Wmix"][i]["lambda"]) for i in (0, 1))
         G[period] = {"A": A, "B": B, "E": E, "R": R, "p": p, "e": e, "T": T}
     v, Tv = G["val"], S["per"]["val"]
-    Yv = S["Ys"]["y8"].reindex(Tv).to_numpy()
+    Yv = S["Ys"][HEAD_T].reindex(Tv).to_numpy()
     ok = np.isfinite(v["A"]).all(1) & np.isfinite(v["B"]).all(1) & np.isfinite(v["p"]).all(1)
     grid = np.round(np.arange(0, 1.01, 0.1), 1)
     a_band = []
@@ -323,15 +323,15 @@ def c4(S, out):
     for period in ("val", "test", "recent"):
         show(C, period, ["A", "B", "mix", "amix", "gate", "C"])
         show(C, period, ["ensA_timse", "ensA_mix", "ensA_mix25"], extra="; in-situ ensemble A alone")
-    print("\n== paired, % change of the official score per 90-day block (- = cand better); TIMSE weight (v / v2 in the CSV); "
+    print(f"\n== paired, % change of the official score per 90-day block (- = cand better); weight {HEAD_W} (the others in the CSV); "
           "validation is where they were chosen")
-    print(K[K.weight == "timse"].round(2).to_string(index=False))
+    print(K[K.weight == HEAD_W].round(2).to_string(index=False))
     for k in ("amix", "gate", "C"):
-        g = K[(K.cand == k) & (K.ref == "mix") & (K.weight == "timse")].set_index(["period", "target"])
-        va, re8, re0 = g.loc[("val", "y8")], g.loc[("recent", "y8")], g.loc[("recent", "y0")]
+        g = K[(K.cand == k) & (K.ref == "mix") & (K.weight == HEAD_W)].set_index(["period", "target"])
+        va, re8, re0 = g.loc[("val", HEAD_T)], g.loc[("recent", HEAD_T)], g.loc[("recent", ALT[0][0])]
         would = va["mean_%"] < 0 and va["hi_%"] < 0 and va["frac_better"] >= 0.6 and re8["mean_%"] <= 0 and re0["mean_%"] <= 0
         print(f"informative, {k} vs mix: validation {va['mean_%']:+.2f} % [{va['lo_%']:+.2f}, {va['hi_%']:+.2f}] {va['better']}; "
-              f"2025-07 -> y8 {re8['mean_%']:+.2f} % {re8['better']}, y0 {re0['mean_%']:+.2f} %  ->  "
+              f"2025-07 -> {HEAD_T} {re8['mean_%']:+.2f} % {re8['better']}, {ALT[0][0]} {re0['mean_%']:+.2f} %  ->  "
               f"{'would pass' if would else 'would not pass'} 'better on validation, not worse on 2025-07 ->' (not packaged)")
 
 

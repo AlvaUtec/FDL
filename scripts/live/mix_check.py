@@ -38,7 +38,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from avg_deep import sysw, targets  # noqa: E402
-from official_check import GRID_A, GRID_B, WEIGHTS, block_stats, fit_calib, paired  # noqa: E402
+from official_check import ALT, GRID_A, GRID_B, HEAD_T, HEAD_W, WEIGHTS, block_stats, fit_calib, paired  # noqa: E402
 from x7_stress import load_preds  # noqa: E402
 
 from swp.eval.metrics import official_blocks  # noqa: E402
@@ -103,8 +103,8 @@ def rule_b3(K, cand, val_period="val", recent="recent"):
     def get(period, tgt, w):
         r = K[(K.period == period) & (K.target == tgt) & (K.weight == w) & (K.cand == cand) & (K.ref == "cur")]
         return r.iloc[0] if len(r) else None
-    v, r = get(val_period, "y8", "timse"), get(recent, "y8", "timse")
-    cs = [get(recent, "y0", "timse"), get(recent, "y8", "v"), get(recent, "y8", "v2")]
+    v, r = get(val_period, HEAD_T, HEAD_W), get(recent, HEAD_T, HEAD_W)
+    cs = [get(recent, t, w) for t, w in ALT]
     ok1 = v is not None and v["mean_%"] < 0 and v["hi_%"] < 0 and v["frac_better"] >= 0.6
     ok2 = r is not None and r["mean_%"] < 0 and r["frac_better"] >= 4 / 6 - 1e-9
     ok3 = all(c is not None and c["mean_%"] <= 0.2 for c in cs)
@@ -116,8 +116,8 @@ def rule_calib(K):
     def get(period, tgt, w):
         r = K[(K.period == period) & (K.target == tgt) & (K.weight == w) & (K.cand == "mix+calib") & (K.ref == "mix")]
         return r.iloc[0] if len(r) else None
-    a, b = get("test", "y8", "timse"), get("recent", "y8", "timse")
-    cs = [get("recent", "y0", "timse"), get("recent", "y8", "v"), get("recent", "y8", "v2")]
+    a, b = get("test", HEAD_T, HEAD_W), get("recent", HEAD_T, HEAD_W)
+    cs = [get("recent", t, w) for t, w in ALT]
     ok_a = a is not None and a["mean_%"] < 0 and a["hi_%"] < 0 and a["frac_better"] >= 0.6
     ok_b = b is not None and b["mean_%"] < 0 and b["frac_better"] >= 4 / 6 - 1e-9
     ok_c = all(c is not None and c["mean_%"] <= 0.2 for c in cs)
@@ -150,7 +150,7 @@ def main():
     Ys = targets(tt)
     per = {k: tt[cad & (sp == D.SPLIT_CODES[c])] for k, c in (("val", "val"), ("test", "test"), ("recent", "holdout"))}
     Tv = per["val"]
-    Yv = Ys["y8"].reindex(Tv).to_numpy()
+    Yv = Ys[HEAD_T].reindex(Tv).to_numpy()
 
     # ---- weights: the active ones (deployed), the mixed-loss ones (official metric), and "ow" (informative)
     Wcur = [json.load(open(RESULTS / "x7_s8" / "x7b_weights.json"))["cand_s8"],
@@ -181,8 +181,8 @@ def main():
         return {"cur": avg(ENS, img, T, Wcur), "mix": avg(ens_m, img_m, T, Wmix), "ow": avg(ENS, img, T, Wow)}
 
     Pval = systems(Tv, IMG_VAL, img_val_m)
-    calib = fit_calib(block_stats(Yv, Pval["mix"], Tv, "timse"))
-    print(f"calibration fitted on validation on mix (y8, TIMSE weight): {calib}")
+    calib = fit_calib(block_stats(Yv, Pval["mix"], Tv, HEAD_W))
+    print(f"calibration fitted on validation on mix ({HEAD_T}, weight {HEAD_W}): {calib}")
     if any(x in (GRID_A[0], GRID_A[-1]) for x in calib["a"]) or any(x in (GRID_B[0], GRID_B[-1]) for x in calib["b"]):
         print(f"  NOTE: a calibration value sits on the edge of its grid (a {GRID_A[0]:g} .. {GRID_A[-1]:g}, "
               f"b {GRID_B[0]:g} .. {GRID_B[-1]:g}): the optimum may lie outside")
@@ -211,16 +211,16 @@ def main():
     pd.concat(blocks).to_csv(out / "blocks.csv", index=False)
     K.to_csv(out / "checks.csv", index=False)
     for pname, (T, _, label) in periods.items():
-        g = C[(C.period == pname) & (C.target == "y8") & (C.weight == "timse")]
-        print(f"\n== {pname}: {label}; {len(T)} issue times, {int(g.n_blocks.iloc[0])} blocks; y8, TIMSE weight "
+        g = C[(C.period == pname) & (C.target == HEAD_T) & (C.weight == HEAD_W)]
+        print(f"\n== {pname}: {label}; {len(T)} issue times, {int(g.n_blocks.iloc[0])} blocks; {HEAD_T}, weight {HEAD_W} "
               "(score = official, lower is better)")
         print(g.set_index("cand")[["score", "rmse", "wrmse", "bias_kms"]].round(2).to_string())
-    print("\n== paired, % change of the official score per 90-day block (- = better); y8 / timse is the main row")
+    print(f"\n== paired, % change of the official score per 90-day block (- = better); {HEAD_T} / {HEAD_W} is the main row")
     print(K.round(2).to_string(index=False))
     piv = pd.concat(blocks)
-    piv = piv[(piv.period == "recent") & (piv.target == "y8") & (piv.weight == "timse")].pivot_table(
+    piv = piv[(piv.period == "recent") & (piv.target == HEAD_T) & (piv.weight == HEAD_W)].pivot_table(
         index="block_start", columns="cand", values="score")
-    print("\n== 2025-07 ->, official score per 90-day block (y8, TIMSE weight)")
+    print(f"\n== 2025-07 ->, official score per 90-day block ({HEAD_T}, weight {HEAD_W})")
     print(piv[["cur", "mix", "mix+calib", "ow"]].round(2).to_string())
 
     # ---- rules (fixed before running; see the module docstring)

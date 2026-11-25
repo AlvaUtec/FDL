@@ -93,9 +93,9 @@ def stack_blend(comps, Wb):
 def live_rule(K, cand, min_gain=MIN_GAIN):
     """(validation, test, recent y8, recent y0) of the proposed rule for `cand` vs mix."""
     def get(period, tgt):
-        r = K[(K.period == period) & (K.target == tgt) & (K.weight == "timse") & (K.cand == cand) & (K.ref == "mix")]
+        r = K[(K.period == period) & (K.target == tgt) & (K.weight == PC.HEAD_W) & (K.cand == cand) & (K.ref == "mix")]
         return r.iloc[0] if len(r) else None
-    v, t, r8, r0 = get("val", "y8"), get("test", "y8"), get("recent", "y8"), get("recent", "y0")
+    v, t, r8, r0 = get("val", PC.HEAD_T), get("test", PC.HEAD_T), get("recent", PC.HEAD_T), get("recent", PC.ALT[0][0])
     return (bool(v is not None and v["mean_%"] < 0 and v["hi_%"] < 0 and v["frac_better"] >= 0.6),
             bool(t is not None and t["mean_%"] < 0), bool(r8 is not None and r8["mean_%"] <= min_gain),
             bool(r0 is not None and r0["mean_%"] <= 0))
@@ -126,7 +126,7 @@ def main():
         ref = MC.avg(PC.ENS_M, img, T, S["Wmix"])              # the mix exactly as phase_c_check.py / mix_check.py build it
         print(f"  {period}: max |mix rebuilt from the three families - mix| = {np.nanmax(np.abs(G[period]['mix'] - ref)):.2g} km/s")
     g, Tv = G["val"], S["per"]["val"]
-    Yv = S["Ys"]["y8"].reindex(Tv).to_numpy()
+    Yv = S["Ys"][PC.HEAD_T].reindex(Tv).to_numpy()
     ok = np.isfinite(g["mix"]).all(1)
     choice = {}
     if "rec" in todo:
@@ -161,13 +161,13 @@ def main():
     C, K = PC.save(out, "extra", rows, blocks, checks)
     for period in G:
         PC.show(C, period)
-    print("\n== paired vs the mix, % change of the official score per 90-day block (- = better); TIMSE weight (v / v2 in the CSV)")
-    print(K[K.weight == "timse"].round(2).to_string(index=False))
+    print(f"\n== paired vs the mix, % change of the official score per 90-day block (- = better); weight {PC.HEAD_W} (the others in the CSV)")
+    print(K[K.weight == PC.HEAD_W].round(2).to_string(index=False))
     for k in [x for x in ("rec", "stack") if x in choice]:
         r = live_rule(K, k)
         P_ = lambda x: "PASS" if x else "fail"  # noqa: E731
-        print(f"proposed rule for live code, {k}: (1) validation {P_(r[0])} | (2) test {P_(r[1])} | (3) 2025-07 -> y8 <= "
-              f"{MIN_GAIN:+.1f} % {P_(r[2])} | (4) 2025-07 -> y0 {P_(r[3])}  ->  "
+        print(f"proposed rule for live code, {k}: (1) validation {P_(r[0])} | (2) test {P_(r[1])} | (3) 2025-07 -> {PC.HEAD_T} <= "
+              f"{MIN_GAIN:+.1f} % {P_(r[2])} | (4) 2025-07 -> {PC.ALT[0][0]} {P_(r[3])}  ->  "
               f"{'worth writing the live code' if all(r) else 'not worth touching the live code'}")
     print("\n->", out)
 

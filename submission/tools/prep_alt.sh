@@ -12,6 +12,7 @@ case "$NAME" in
   v5avg_r25_dino) MD5=c1071b9fbb8b9524674924b69551794b; DIR=v5avg_dino; IMG=swp-dino ;;
   v5avg_r26_mix)  MD5=3736e5fe4164f0862226ac2cae1465ee; DIR=v5avg_r26_mix;  IMG=swp-mix ;;
   v5avg_r26_mix_lag7) MD5=2ca1f9bdc3896e37e52891566963ea77; DIR=v5avg_r26_mix_lag7; IMG=swp-mixlag7 ;;
+  v5avg_r26_mix_lag7_stack) MD5=371f65606fb03843798563ddf590c41d; DIR=v5avg_r26_mix_lag7_stack; IMG=swp-stack ;;
   *) echo "unknown name $NAME"; exit 2 ;;
 esac
 ROOT=$(pwd); B=submission/_build/$DIR; URL=https://github.com/AlvaUtec/prisma-swp-bundles/releases/download/bundles-v1/candidate_$NAME.zip

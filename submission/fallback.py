@@ -105,6 +105,13 @@ def summary(path):
     print(f"[diag] images used={img.get('used')} shift_h={img.get('shift_h')} "
           f"img_finite={img.get('image_features_finite')} hmi_finite={img.get('hmi_features_finite')} | "
           f"jsoc1 down={net.get('down')} requests={net.get('requests')} seconds={net.get('seconds')}")
+    c = d.get("cme")
+    if isinstance(c, dict):
+        print(f"[diag] cme seconds={c.get('seconds')} bytes={c.get('bytes')} sha256={str(c.get('sha256'))[:16]} "
+              f"downloaded={c.get('downloaded_utc')} records={c.get('n_records')} runs={c.get('n_runs')} "
+              f"arrivals={len(c.get('arrivals') or [])} max_shift_kms={c.get('max_shift_kms')}")
+    elif "cme" in errs:
+        print("[diag] cme FAILED -> forecast without the CME expert (see errors)")
     return 0
 
 

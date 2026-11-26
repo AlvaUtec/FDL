@@ -129,8 +129,8 @@ def pair_scores(Y, Pb, Pc):
         out[k] = {"score": M.official_score(Yc, np.nan_to_num(P)) if ok.any() else float("nan"),
                   "rmse": float(np.sqrt((e ** 2).mean())) if ok.any() else float("nan"),
                   "bias": float(e.mean()) if ok.any() else float("nan")}
-    out["score_%"] = 100 * (out["cme"]["score"] / out["base"]["score"] - 1)
-    out["rmse_%"] = 100 * (out["cme"]["rmse"] / out["base"]["rmse"] - 1)
+    rel = lambda k: 100 * (out["cme"][k] / out["base"][k] - 1) if out["base"][k] > 0 else float("nan")  # noqa: E731
+    out["score_%"], out["rmse_%"] = rel("score"), rel("rmse")
     return out
 
 

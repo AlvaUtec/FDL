@@ -64,3 +64,30 @@ def test_run_then_score(patched, tmp_path, monkeypatch, capsys):  # noqa: F811
     res = json.loads((tmp_path / "o" / "p3.json").read_text())
     assert res["y0"]["score_%"] < 0 and res["alarm"] is False and "ALARM (y0, worse than +0.5 %): no" in out
     assert res["y0"]["n_t0"] == 7 and res["y0"]["n_pairs"] < 7 * 72 and "cme errors (DONKI failed): 4" in out
+
+
+def test_check_finds_runs_that_differ_by_more_than_the_expert(patched, tmp_path, monkeypatch, capsys):  # noqa: F811
+    from swp.live import cme as C
+    spec2 = importlib.util.spec_from_file_location("phase_e_p3_check", ROOT / "scripts" / "live" / "phase_e_p3_check.py")
+    CK = importlib.util.module_from_spec(spec2)
+    spec2.loader.exec_module(CK)
+    L1 = CK.L1
+    rule = {**RULE}
+    (tmp_path / "b").mkdir()
+    (tmp_path / "b" / "candidate.json").write_text(json.dumps({"rules": {"cme": rule}}))
+    runs = C.parse_enlil(RECS)
+    base = np.full(72, 400.0)
+    (tmp_path / "o" / "t0").mkdir(parents=True)
+    for t0, extra in (("20261108T000000Z", 0.0), ("20261108T060000Z", -3.0)):   # the second: inputs differed
+        y, info = C.expert(base, int(pd.Timestamp(t0).value), runs, rule)
+        r = {"t0": t0, "cme": {"y": list(y + extra), "seconds": 1, "level": "x + cme", "system": "cand", "errors": []},
+             "base": {"y": list(base), "seconds": 1}, "donki": {"arrivals": [x["id"] for x in info["arrivals"]]}}
+        (tmp_path / "o" / "t0" / f"{t0}.json").write_text(json.dumps(r))
+    monkeypatch.setattr(L1, "load_runs", lambda: (runs, None))
+    idx = pd.date_range("2026-11-01", "2026-11-12", freq="h", tz="UTC")
+    monkeypatch.setattr(CK.P3, "observed", lambda m, w, sm: pd.Series(np.where(idx >= pd.Timestamp("2026-11-09", tz="UTC"), 700.0, 430.0), idx))
+    monkeypatch.setattr(sys, "argv", ["ck", "--out", str(tmp_path / "o"), "--bundle", str(tmp_path / "b")])
+    CK.main()
+    out = capsys.readouterr().out
+    res = json.loads((tmp_path / "o" / "p3_check.json").read_text())
+    assert res["n_inputs_differ"] == 1 and "lowered anywhere: 1" in out and res["y0"]["score_%"] < 0 and not res["alarm_clean"]

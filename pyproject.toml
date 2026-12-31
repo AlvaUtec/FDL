@@ -7,7 +7,7 @@ name = "swp"
 version = "0.1.0"
 description = "FDL Benchlab Solar Wind Prediction 2026 — 72 h solar-wind speed forecasting"
 requires-python = ">=3.10"
-license = {text = "MIT"}
+license = {text = "Apache-2.0"}
 dependencies = ["numpy", "pandas", "h5py", "pyyaml", "matplotlib"]
 
 [project.optional-dependencies]

@@ -2,18 +2,18 @@
 
 Operational machine learning system that forecasts the hourly solar wind speed at the L1 point, between the Sun and Earth, for the next 72 hours. A new forecast is issued every 6 hours from public near real time data: ACE in situ plasma and magnetic field measurements, SDO/AIA extreme ultraviolet images of the Sun, and NASA DONKI coronal mass ejection simulations. Built by Team PRISMA for the **FDL Benchlab Solar Wind Prediction AI Tournament 2026**, in collaboration with **MIT Haystack Observatory**.
 
-## Highlights
-
-* **Beats every official baseline.** On the 2021 to 2025 test period the final blend lowers RMSE by 14 % against persistence, 22 % against climatology and 37 % against 27 day recurrence (see Results).
-* **Live, out of sample evaluation.** Ranked **12th of 50 teams** on the official live leaderboard as of 31 Dec 2026, scored every 6 hours against new observations.
-* **Multimodal ensemble.** Ridge, XGBoost and 1D CNN ensembles on about 300 in situ features, blended with a model driven by coronal holes segmented by a U-Net on solar images, a fast wind regime model and a physics informed CME expert built on WSA-ENLIL simulations.
-* **Research to production.** Trained on the MIT ORCD Engaging cluster (SLURM, NVIDIA GPUs) and deployed as a CPU container that has run every 6 hours since 27 Nov 2026, in about 65 seconds per forecast, with 0.0000 km/s parity between cluster and container.
-
 ## Problem
 
 The solar wind is the stream of charged particles that flows continuously from the Sun. Its speed at L1, about 1.5 million km upstream of Earth, is the main driver of geomagnetic activity: fast streams from coronal holes and coronal mass ejections (CMEs) trigger storms that disturb satellites, GNSS positioning, HF radio communications and power grids. Forecasting it days ahead gives operators time to protect their assets.
 
 At each forecast time t0 (00, 06, 12 and 18 UTC) the system issues 72 hourly forecasts of the ACE/SWEPAM bulk speed, from t0 + 1 h to t0 + 72 h, using only information published at or before t0. Forecasts are scored against the observed speed with the official metric: the mean over lead times of √(RMSE × TRMSE), where TRMSE weights errors on high speed observations more heavily.
+
+## Highlights
+
+* **Beats every official baseline:** 14 % lower RMSE than persistence, 22 % than climatology and 37 % than 27 day recurrence on 2021 to 2025.
+* **Ranked 12th of 50 teams** on the live leaderboard (31 Dec 2026).
+* **Multimodal:** in situ ensembles, a U-Net on solar images and a CME expert on NASA simulations.
+* **In production:** a CPU container that forecasts every 6 hours in about 65 seconds, with forecasts identical to the cluster bit for bit.
 
 ## Data
 
@@ -46,6 +46,8 @@ These form two in situ ensembles, one trained on ACE 2000 to 2016 and one on OMN
 **Blend.** Each ensemble is blended with the image model using weights per lead band (1 to 24, 25 to 48 and 49 to 72 h) chosen on the validation period; the weight of the images grows with lead time. A regime model (an XGBoost detector of V ≥ 550 km/s plus an expert trained on fast wind) corrects the blend in proportion to the predicted probability of fast wind. The final forecast is the mean of the two systems, followed by a CME expert that raises the forecast towards the expected speed of each predicted CME arrival. Models are trained with an equal mix of plain and threshold weighted squared error, which matched the official metric better than either loss alone. A variant retrained for missing ACE data takes over when the last 6 hours of speed are unavailable.
 
 **Evaluation.** The official metric was reimplemented and checked against the organizers' scorer to within 1e-6. Splits are by forecast date with a 72 h purge at each boundary: train up to 2016, validation 2017 to 2020, test 2021-04 to 2025-03, plus a recent holdout from 2025-07. Candidates are compared with a paired bootstrap over 90 day blocks, and every adoption rule was fixed before seeing the results.
+
+**Why not a more complex architecture.** More complex options were tested under the same adoption rules, and none beat the blend: a Temporal Fusion Transformer with the CME arrivals as known future inputs (5 to 6 % worse on validation and test; with 3.5 M parameters it overfit the available training years), features from the Surya solar foundation model and from DINOv2, stacking with learned weights per model family, and retraining the models with the CME features as inputs. Each one either lost or did not hold on the recent holdout, so the final system keeps the simpler blend, which generalized best.
 
 ## Results
 
@@ -159,4 +161,4 @@ Released under the [Apache License 2.0](LICENSE), as required for tournament sub
 
 ## Author
 
-Designed and developed by **Alvaro M. Garcia Hurtado** ([GitHub](https://github.com/AlvaUtec) · [LinkedIn](https://www.linkedin.com/in/alvaro-m-garcia-hurtado-5901212a6/)).
+Designed and developed by **Alvaro M. Garcia Hurtado** ([GitHub](https://github.com/AlvaUtec)).
